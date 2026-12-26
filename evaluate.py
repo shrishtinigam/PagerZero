@@ -34,13 +34,24 @@ def matches(cause: str | None, labels: tuple[str, ...]) -> bool:
 
 async def evaluate() -> None:
     """Run all fixtures and print per-case outcomes and the total match count."""
+    from dotenv import load_dotenv
+
+    load_dotenv(".env")
     hits = 0
     for service, (description, labels) in cases.items():
         report = await investigate(Incident(service=service, description=description))
         cause = report.finding.probable_root_cause
         ok = report.stop in ("completed", "inconclusive") and matches(cause, labels)
         hits += ok
-        print(service, ok, report.stop, cause, len(report.calls), report.tokens)
+        print(
+            report.mode,
+            service,
+            ok,
+            report.stop,
+            cause,
+            len(report.calls),
+            report.tokens,
+        )
     print(f"{hits}/{len(cases)} label matches")
 
 

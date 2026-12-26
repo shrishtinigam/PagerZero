@@ -8,6 +8,7 @@ from evaluate import cases, matches
 from pagerzero import agent
 from pagerzero.api import app
 from pagerzero.models import Decision, Finding, Incident
+from pagerzero.providers import PROVIDERS
 from pagerzero.sandbox import Query, Source, search
 
 
@@ -72,7 +73,7 @@ def test_dynamic_planner(monkeypatch, forged):
     monkeypatch.setenv("PAGERZERO_MODE", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
 
-    async def fake(client, incident, rows, calls, hypotheses, remaining):
+    async def fake(client, incident, rows, calls, hypotheses, remaining, *, provider):
         if len(calls) < 2:
             query = Query(
                 source=[Source.metrics, Source.logs][len(calls)],
@@ -107,7 +108,12 @@ def test_openai_protocol(monkeypatch):
     from pagerzero.planners import online
 
     def respond(request):
+        import json
+
         assert b"ENOSPC" in request.content
+        schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]
+        assert "logs" not in schema["$defs"]["Source"]["enum"]
+        assert schema["$defs"]["Query"]["properties"]["contains"]["enum"] == [""]
         return httpx.Response(
             200,
             json={
@@ -121,7 +127,7 @@ def test_openai_protocol(monkeypatch):
                         "finish_reason": "stop",
                         "message": {
                             "role": "assistant",
-                            "content": '{"hypothesis":"Disk full","query":{"source":"metrics","contains":"disk"},"finding":null}',
+                            "content": '{"hypothesis":"Disk full","query":{"source":"metrics","contains":""},"finding":null}',
                         },
                     }
                 ],
@@ -139,7 +145,9 @@ def test_openai_protocol(monkeypatch):
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
         ) as client:
             rows = search("worker", Query(source=Source.logs, contains=""))
-            decision, tokens = await online(client, incident, rows, [], [], 4)
+            decision, tokens = await online(
+                client, incident, rows, [], [], 4, provider=PROVIDERS["openai"]
+            )
             assert decision.query.source == Source.metrics and tokens == 35
 
     asyncio.run(run())

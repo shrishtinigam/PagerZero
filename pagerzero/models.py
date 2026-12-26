@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .providers import Mode
 from .sandbox import Evidence, Query, samples
 
 Text = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"\S")]
@@ -82,7 +83,7 @@ class Report(BaseModel):
     id: str
     service: str
     summary: Text
-    mode: Literal["offline", "openai"]
+    mode: Mode
     stop: Literal[
         "completed",
         "inconclusive",
@@ -90,6 +91,10 @@ class Report(BaseModel):
         "timeout",
         "invalid_evidence",
         "planner_error",
+        "missing_credentials",
+        "authentication_error",
+        "rate_limited",
+        "invalid_response",
     ]
     finding: Finding
     evidence: list[Evidence]
