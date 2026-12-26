@@ -1,3 +1,5 @@
+"""Choose queries and findings using offline rules or OpenAI."""
+
 import json
 import os
 
@@ -52,6 +54,15 @@ rules = [
 
 
 def offline(rows: list[Evidence], calls: list[Call]) -> Decision:
+    """Select the next source or check log signatures against metric thresholds.
+
+    Args:
+        rows: Observations collected so far.
+        calls: Ordered queries already executed.
+
+    Returns:
+        A query until all sources have been sampled, then a finding.
+    """
     data = " ".join(row.text for row in rows)
     match = next((rule for rule in rules if rule[0] in data), None)
     hypothesis = match[3] if match else "Check for a service fault"
@@ -92,6 +103,20 @@ async def online(
     hypotheses: list[str],
     remaining: int,
 ) -> tuple[Decision | None, int | None]:
+    """Ask the configured model for one investigation decision.
+
+    Args:
+        client: OpenAI client for this investigation.
+        incident: Alert under investigation.
+        rows: Observations available for citation.
+        calls: Previously executed queries.
+        hypotheses: Candidate explanations from earlier turns.
+        remaining: Number of queries still allowed.
+
+    Returns:
+        The validated decision and reported token count. Invalid decisions
+        and unavailable usage are represented independently by None.
+    """
     context = {
         "incident": incident.model_dump(),
         "observations": [r.model_dump() for r in rows],

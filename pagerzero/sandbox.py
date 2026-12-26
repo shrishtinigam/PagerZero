@@ -1,9 +1,13 @@
+"""Generate and search synthetic incident telemetry."""
+
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class Source(StrEnum):
+    """Identify a read-only sandbox data source."""
+
     logs = "logs"
     metrics = "metrics"
     deployments = "deployments"
@@ -11,12 +15,16 @@ class Source(StrEnum):
 
 
 class Query(BaseModel):
+    """Select a source and an optional substring filter."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
     source: Source
     contains: str = Field(max_length=80)
 
 
 class Evidence(BaseModel):
+    """Associate an observation with its stable source reference."""
+
     model_config = ConfigDict(frozen=True)
     ref: str
     text: str
@@ -64,6 +72,17 @@ samples = {
 
 
 def generate(service: str) -> dict[Source, tuple[str, ...]]:
+    """Build the telemetry snapshot for a synthetic service.
+
+    Args:
+        service: Name of a registered fixture.
+
+    Returns:
+        Records grouped by source in their original order.
+
+    Raises:
+        KeyError: If the fixture does not exist.
+    """
     event, metric, change, past = samples[service]
     return {
         Source.logs: ("09:54Z INFO ready", "10:01Z INFO probe ok", f"10:02Z {event}"),
@@ -77,6 +96,15 @@ def generate(service: str) -> dict[Source, tuple[str, ...]]:
 
 
 def search(service: str, query: Query) -> list[Evidence]:
+    """Search a fixture without renumbering filtered results.
+
+    Args:
+        service: Name of a registered fixture.
+        query: Source and case-insensitive substring to match.
+
+    Returns:
+        Matching observations with one-based source references.
+    """
     rows = generate(service)[query.source]
     return [
         Evidence(ref=f"{service}/{query.source}/{i}", text=row)

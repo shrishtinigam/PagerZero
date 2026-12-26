@@ -1,3 +1,5 @@
+"""Expose incident creation and retrieval through FastAPI."""
+
 import os
 import sqlite3
 from contextlib import closing
@@ -13,6 +15,18 @@ app = FastAPI(title="PagerZero")
 
 
 def database(report_id: str, report: Report | None = None) -> Report:
+    """Insert a report or load a previously saved investigation.
+
+    Args:
+        report_id: SQLite key for the investigation.
+        report: Completed report to insert. Omit to retrieve it.
+
+    Returns:
+        The inserted or retrieved report.
+
+    Raises:
+        HTTPException: If the requested report does not exist.
+    """
     with closing(sqlite3.connect(os.getenv("PAGERZERO_DB", "pagerzero.sqlite3"))) as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, body TEXT NOT NULL)"
@@ -32,10 +46,29 @@ def database(report_id: str, report: Report | None = None) -> Report:
 
 @app.post("/incidents", status_code=201)
 async def create(incident: Incident) -> Report:
+    """Investigate an incident and persist the completed report.
+
+    Args:
+        incident: Service and alert description for the sandbox.
+
+    Returns:
+        The saved report, including its retrieval ID.
+    """
     report = await investigate(incident)
     return await run_in_threadpool(database, report.id, report)
 
 
 @app.get("/incidents/{report_id}")
 def retrieve(report_id: UUID) -> Report:
+    """Look up an investigation without running the planner again.
+
+    Args:
+        report_id: UUID returned by the incident creation endpoint.
+
+    Returns:
+        The stored report and trace.
+
+    Raises:
+        HTTPException: If no report matches the UUID.
+    """
     return database(str(report_id))

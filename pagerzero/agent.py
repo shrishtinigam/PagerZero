@@ -1,3 +1,5 @@
+"""Run the bounded LangGraph investigation loop."""
+
 import asyncio
 import os
 from time import perf_counter
@@ -13,6 +15,8 @@ from .sandbox import Evidence, search
 
 
 class State(TypedDict):
+    """Carry evidence, query history and the latest decision between graph nodes."""
+
     rows: list[Evidence]
     calls: list[Call]
     hypotheses: list[str]
@@ -24,6 +28,19 @@ class State(TypedDict):
 async def investigate(
     incident: Incident, *, limit: int = 6, seconds: float = 30
 ) -> Report:
+    """Investigate an alert within a bounded tool and time budget.
+
+    Args:
+        incident: Validated service and alert description.
+        limit: Maximum queries before the final planning turn.
+        seconds: Async deadline for the investigation loop.
+
+    Returns:
+        A report with the trace and a null cause if no diagnosis was supported.
+
+    Raises:
+        ValueError: If PAGERZERO_MODE selects an unknown planner.
+    """
     start = perf_counter()
     mode = os.getenv("PAGERZERO_MODE", "offline")
     if mode not in ("offline", "openai"):
@@ -39,6 +56,14 @@ async def investigate(
     client = None
 
     async def plan(state: State) -> dict:
+        """Choose the next query or validate a final diagnosis.
+
+        Args:
+            state: Current evidence and remaining budget context.
+
+        Returns:
+            Graph updates including a stop reason when planning ends.
+        """
         tokens = state["tokens"]
         if client is None:
             decision = offline(state["rows"], state["calls"])
@@ -79,6 +104,14 @@ async def investigate(
         return update
 
     def collect(state: State) -> dict:
+        """Execute the selected query and deduplicate observations by reference.
+
+        Args:
+            state: Graph state with a pending query.
+
+        Returns:
+            Updated observations and call trace.
+        """
         before = perf_counter()
         query = state["decision"].query
         results = search(incident.service, query)

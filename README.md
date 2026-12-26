@@ -34,6 +34,10 @@ curl http://127.0.0.1:8000/incidents/REPLACE_WITH_RETURNED_ID
 
 Choose `checkout`, `auth`, `worker`, `catalog`, `gateway` or `unknown` (normal signals). Service selects a fixed sandbox. Offline rules use telemetry only. The description becomes the report summary and informs planning in OpenAI mode.
 
+## Model choice
+
+The online planner uses OpenAI Chat Completions with `gpt-4.1-mini` by default. Offline mode runs rules without an LLM. A candidate for local inference is Qwen3 via Ollama. Before adding it, test JSON decisions, citation validity and abstention against the same fixtures. Local inference is unverified.
+
 ## Investigation flow
 
 FastAPI validates the incident. LangGraph alternates planning with a typed substring query over logs, metrics, deployments or historical incidents. The graph retains hypotheses and deduplicates observations by reference. It allows six queries plus a final planning turn within a 30-second async deadline. A diagnosis requires observed references from two sources. This checks provenance only. Review the evidence for causal relevance.

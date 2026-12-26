@@ -16,6 +16,15 @@ cases = {
 
 
 def matches(cause: str | None, labels: tuple[str, ...]) -> bool:
+    """Score a diagnosis against the fixture keywords.
+
+    Args:
+        cause: Proposed cause, or None for abstention.
+        labels: Accepted substrings. An empty tuple requires abstention.
+
+    Returns:
+        Whether the cause matches the expected outcome.
+    """
     return (
         any(label in (cause or "").lower() for label in labels)
         if labels
@@ -24,6 +33,7 @@ def matches(cause: str | None, labels: tuple[str, ...]) -> bool:
 
 
 async def evaluate() -> None:
+    """Run all fixtures and print per-case outcomes and the total match count."""
     hits = 0
     for service, (description, labels) in cases.items():
         report = await investigate(Incident(service=service, description=description))
