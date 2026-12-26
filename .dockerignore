@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!pagerzero
+!pagerzero/*.py
+**/__pycache__
