@@ -1,4 +1,29 @@
 # PagerZero
+## Adaptive Agentic AI for Automated Incident Investigation
+
+PagerZero is an open-source AI engineering project exploring automated root cause analysis (RCA) through adaptive reasoning, dynamic tool orchestration, and retrieval-augmented generation.
+
+Given a production alert, the agent investigates logs, metrics, deployment history, and technical documentation to identify probable root causes and generate evidence-backed remediation recommendations.
+
+## Architecture
+<img width="1554" height="1204" alt="image" src="https://github.com/user-attachments/assets/e7541ca9-4d66-4a6a-917a-fe2bd949f4be" />
+
+## Core Features
+| Capability | Approach |
+|---|---|
+| Agentic Workflows | Stateful execution, hypothesis generation and verification |
+| Hybrid RAG | BM25, vector embeddings and reciprocal rank fusion |
+| Tool Orchestration | MCP, semantic tool discovery and function calling |
+| Adaptive Inference | Model routing, dynamic reasoning budgets and early stopping |
+| Agent Memory | Persistent checkpointing and experience retrieval |
+| Observability | Execution traces, token usage, latency and inference costs |
+
+## Current Implementation
+
+The MVP investigates synthetic incidents using LangGraph and four evidence sources. It supports offline rules, OpenAI and Groq. The architecture above shows the broader project scope.
+
+<details>
+<summary>Run the MVP</summary>
 
 Investigate a synthetic service alert through a REST API. The default offline planner uses deterministic rules. OpenAI and Groq modes let the model choose each query based on the evidence so far.
 
@@ -57,3 +82,5 @@ SQLite stores the final report including the call trace, investigation duration 
 `evaluate.py` keeps answer labels outside the runtime and checks keywords plus abstention. These fixed examples test regressions and cannot establish real-world accuracy.
 
 [Long-term design](https://github.com/user-attachments/assets/e7541ca9-4d66-4a6a-917a-fe2bd949f4be) includes MCP, hybrid retrieval, routing, memory, benchmarking, a dashboard and PagerDuty. Those remain future work.
+
+</details>
