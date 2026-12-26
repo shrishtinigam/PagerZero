@@ -7,10 +7,19 @@ from typing import TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
-from openai import AsyncOpenAI, OpenAIError
+from openai import (
+    APIResponseValidationError,
+    APITimeoutError,
+    AsyncOpenAI,
+    AuthenticationError,
+    BadRequestError,
+    OpenAIError,
+    RateLimitError,
+)
 
 from .models import Call, Decision, Finding, Incident, Report
 from .planners import offline, online
+from .providers import PROVIDERS
 from .sandbox import Evidence, search
 
 
@@ -43,7 +52,8 @@ async def investigate(
     """
     start = perf_counter()
     mode = os.getenv("PAGERZERO_MODE", "offline")
-    if mode not in ("offline", "openai"):
+    provider = PROVIDERS.get(mode)
+    if mode != "offline" and provider is None:
         raise ValueError("Invalid PAGERZERO_MODE")
     snapshot: State = {
         "rows": [],
@@ -75,10 +85,11 @@ async def investigate(
                 state["calls"],
                 state["hypotheses"],
                 limit - len(state["calls"]),
+                provider=provider,
             )
             tokens = tokens + used if tokens is not None and used is not None else None
         if decision is None:
-            return {"stop": "planner_error", "tokens": tokens}
+            return {"stop": "invalid_response", "tokens": tokens}
         update = {
             "decision": decision,
             "hypotheses": state["hypotheses"] + [decision.hypothesis],
@@ -132,13 +143,35 @@ async def investigate(
     workflow = graph.compile()
     try:
         async with asyncio.timeout(seconds):
-            if mode == "openai":
-                client = AsyncOpenAI(max_retries=0, timeout=seconds)
-            async for state in workflow.astream(
-                snapshot, {"recursion_limit": 2 * limit + 4}, stream_mode="values"
-            ):
-                snapshot = state
-    except TimeoutError:
+            if provider:
+                key = os.getenv(provider.key_env, "").strip()
+                if not key:
+                    snapshot["stop"] = "missing_credentials"
+                else:
+                    client = AsyncOpenAI(
+                        api_key=key,
+                        base_url=provider.base_url,
+                        max_retries=0,
+                        timeout=seconds,
+                    )
+            if not snapshot["stop"]:
+                async for state in workflow.astream(
+                    snapshot, {"recursion_limit": 2 * limit + 4}, stream_mode="values"
+                ):
+                    snapshot = state
+    except RateLimitError:
+        snapshot["stop"] = "rate_limited"
+    except AuthenticationError:
+        snapshot["stop"] = "authentication_error"
+    except BadRequestError as exc:
+        snapshot["stop"] = (
+            "invalid_response"
+            if exc.code == "json_validate_failed"
+            else "planner_error"
+        )
+    except APIResponseValidationError:
+        snapshot["stop"] = "invalid_response"
+    except (TimeoutError, APITimeoutError):
         snapshot["stop"] = "timeout"
     except OpenAIError:
         snapshot["stop"] = "planner_error"

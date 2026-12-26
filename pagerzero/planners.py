@@ -1,11 +1,11 @@
 """Choose queries and findings using offline rules or OpenAI."""
 
 import json
-import os
 
 from openai import AsyncOpenAI
 
 from .models import Call, Decision, Finding, Incident
+from .providers import Provider, completion_options
 from .sandbox import Evidence, Query, Source
 
 # Require both a log signature and a corroborating metric.
@@ -102,6 +102,8 @@ async def online(
     calls: list[Call],
     hypotheses: list[str],
     remaining: int,
+    *,
+    provider: Provider,
 ) -> tuple[Decision | None, int | None]:
     """Ask the configured model for one investigation decision.
 
@@ -112,6 +114,7 @@ async def online(
         calls: Previously executed queries.
         hypotheses: Candidate explanations from earlier turns.
         remaining: Number of queries still allowed.
+        provider: Endpoint configuration for model selection.
 
     Returns:
         The validated decision and reported token count. Invalid decisions
@@ -125,7 +128,7 @@ async def online(
         "remaining_queries": remaining,
     }
     response = await client.chat.completions.create(
-        model=os.getenv("PAGERZERO_MODEL", "gpt-4.1-mini"),
+        **completion_options(provider),
         max_completion_tokens=700,
         response_format={"type": "json_object"},
         messages=[
@@ -140,10 +143,14 @@ When ready or out of queries return a finding. Cite only observed refs from at l
             {"role": "user", "content": json.dumps(context)},
         ],
     )
-    usage = response.usage.total_tokens if response.usage else None
+    usage = getattr(getattr(response, "usage", None), "total_tokens", None)
+    if not isinstance(usage, int) or usage < 0:
+        usage = None
     try:
+        if response.choices[0].finish_reason != "stop":
+            return None, usage
         return Decision.model_validate_json(
             response.choices[0].message.content or ""
         ), usage
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, AttributeError, TypeError, KeyError):
         return None, usage

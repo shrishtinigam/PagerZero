@@ -1,6 +1,6 @@
 # PagerZero
 
-Investigate a synthetic service alert through a REST API. The default offline planner uses deterministic rules. OpenAI mode lets the model choose each query based on the evidence so far.
+Investigate a synthetic service alert through a REST API. The default offline planner uses deterministic rules. OpenAI and Groq modes let the model choose each query based on the evidence so far.
 
 ## Run locally
 
@@ -9,11 +9,11 @@ Use Python 3.12 in an activated virtual environment.
 ```sh
 python -m pip install -r requirements.txt
 python -m pytest -q
-python evaluate.py
+python evaluate.py  # uses .env if present
 python -m uvicorn pagerzero.api:app --env-file .env
 ```
 
-Copy `.env.example` to `.env` before starting, or omit `--env-file .env` for offline defaults. To enable paid calls, set `PAGERZERO_MODE=openai` and `OPENAI_API_KEY`. Only use synthetic descriptions. The model receives the request and investigation context. The evaluator reads exported environment variables.
+For offline defaults, omit `--env-file .env`. For online runs, copy `.env.example` to `.env` and configure one provider below. Keep keys out of Git. Online requests send the incident and evidence to that provider and may incur charges.
 
 Alternatively run with Docker.
 
@@ -34,9 +34,19 @@ curl http://127.0.0.1:8000/incidents/REPLACE_WITH_RETURNED_ID
 
 Choose `checkout`, `auth`, `worker`, `catalog`, `gateway` or `unknown` (normal signals). Service selects a fixed sandbox. Offline rules use telemetry only. The description becomes the report summary and informs planning in OpenAI mode.
 
-## Model choice
+## Provider setup
 
-The online planner uses OpenAI Chat Completions with `gpt-4.1-mini` by default. Offline mode runs rules without an LLM. A candidate for local inference is Qwen3 via Ollama. Before adding it, test JSON decisions, citation validity and abstention against the same fixtures. Local inference is unverified.
+| PAGERZERO_MODE | Key in .env | Default model |
+|---|---|---|
+| offline | None | Deterministic rules |
+| openai | OPENAI_API_KEY | gpt-4.1-mini |
+| groq | GROQ_API_KEY | qwen/qwen3.8-27b |
+
+For example, set `PAGERZERO_MODE=groq` and fill in `GROQ_API_KEY` in `.env`. Leave `PAGERZERO_MODEL` empty to use the provider default. Clear overrides when switching providers. Both modes use the same AsyncOpenAI chat planner. The default Groq model runs with reasoning disabled to fit the JSON response budget.
+
+Run `python evaluate.py` once for each mode to score the six synthetic fixtures. Exported variables take precedence over `.env`. Restart Uvicorn after editing the file. For Docker, pass `--env-file .env` to `docker run` before the image name.
+
+A saved report can have a null diagnosis. Check `stop` for `missing_credentials` or `authentication_error` (check the selected key), `rate_limited` (wait before retrying), or `invalid_response` (check model compatibility and output length). Provider errors never trigger automatic fallback or retries.
 
 ## Investigation flow
 
