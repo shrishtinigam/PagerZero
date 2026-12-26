@@ -1,5 +1,6 @@
 # PagerZero
-## Adaptive Agentic AI for Automated Incident Investigation
+
+# Adaptive Agentic AI for Automated Incident Investigation
 
 PagerZero is an open-source AI engineering project exploring automated root cause analysis (RCA) through adaptive reasoning, dynamic tool orchestration, and retrieval-augmented generation.
 
