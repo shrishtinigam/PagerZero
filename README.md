@@ -46,7 +46,7 @@ For example, set `PAGERZERO_MODE=groq` and fill in `GROQ_API_KEY` in `.env`. Lea
 
 Run `python evaluate.py` once for each mode to score the six synthetic fixtures. Exported variables take precedence over `.env`. Restart Uvicorn after editing the file. For Docker, pass `--env-file .env` to `docker run` before the image name.
 
-A saved report can have a null diagnosis. Check `stop` for `missing_credentials` or `authentication_error` (check the selected key), `rate_limited` (wait before retrying), or `invalid_response` (check model compatibility and output length). Provider errors never trigger automatic fallback or retries.
+A saved report can have a null diagnosis. Check `stop` for `missing_credentials` or `authentication_error` (check the selected key), `rate_limited` (wait before retrying), or `invalid_response` (check model compatibility and output length). The default models use strict JSON Schema. Other model IDs use JSON mode with local validation. The planner retries malformed decisions once per turn within the existing deadline. Authentication failures and throttling stop immediately. No provider fallback occurs.
 
 ## Investigation flow
 

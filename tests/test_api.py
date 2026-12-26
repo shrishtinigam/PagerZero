@@ -108,7 +108,12 @@ def test_openai_protocol(monkeypatch):
     from pagerzero.planners import online
 
     def respond(request):
+        import json
+
         assert b"ENOSPC" in request.content
+        schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]
+        assert "logs" not in schema["$defs"]["Source"]["enum"]
+        assert schema["$defs"]["Query"]["properties"]["contains"]["enum"] == [""]
         return httpx.Response(
             200,
             json={
@@ -122,7 +127,7 @@ def test_openai_protocol(monkeypatch):
                         "finish_reason": "stop",
                         "message": {
                             "role": "assistant",
-                            "content": '{"hypothesis":"Disk full","query":{"source":"metrics","contains":"disk"},"finding":null}',
+                            "content": '{"hypothesis":"Disk full","query":{"source":"metrics","contains":""},"finding":null}',
                         },
                     }
                 ],

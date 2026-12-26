@@ -34,6 +34,7 @@ def test_missing_key(provider, monkeypatch):
     "case,stop",
     [
         ("default", "inconclusive"),
+        ("repair", "inconclusive"),
         ("override", "inconclusive"),
         ("rate", "rate_limited"),
         ("rejected_json", "invalid_response"),
@@ -85,6 +86,8 @@ def test_provider(provider, case, stop, monkeypatch):
                 },
             }
         )
+        if case == "repair" and len(sent) == 1:
+            content = '{"hypothesis":"No evidence","finding":"nil","query":null}'
         choice = {
             "index": 0,
             "finish_reason": "length" if case == "truncated" else "stop",
@@ -112,15 +115,33 @@ def test_provider(provider, case, stop, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     report = asyncio.run(investigate(alert))
-    assert len(sent) == 1
+    retry = stop == "invalid_response" or case == "repair"
+    assert len(sent) == (2 if retry else 1)
+    if retry:
+        assert "Retry" in json.loads(sent[1].content)["messages"][-1]["content"]
     request = sent[0]
     assert str(request.url) == urls[provider]
     assert request.headers["authorization"] == "Bearer mock-" + provider
     body = json.loads(request.content)
     assert body["model"] == ("custom" if case == "override" else defaults[provider])
     assert ("reasoning_effort" in body) == (provider == "groq" and case != "override")
+    fmt = body["response_format"]
+    if case == "override":
+        assert fmt["type"] == "json_object"
+    else:
+        assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"]
+        assert fmt["json_schema"]["schema"]["properties"]["finding"] == {"type": "null"}
     assert report.mode == provider and report.stop == stop
     assert report.finding.probable_root_cause is None
     assert "private error" not in report.model_dump_json()
     if case not in ("rate", "bad_key", "rejected_json"):
-        assert report.tokens == 7
+        assert report.tokens == (14 if retry else 7)
+
+
+def test_final_turn_requires_finding():
+    from pagerzero.planners import _decision_format
+
+    _, fmt = _decision_format([], 0, strict=True)
+    props = fmt["json_schema"]["schema"]["properties"]
+    assert props["query"] == {"type": "null"}
+    assert props["finding"] == {"$ref": "#/$defs/Finding"}
