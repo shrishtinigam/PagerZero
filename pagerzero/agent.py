@@ -17,10 +17,12 @@ from openai import (
     RateLimitError,
 )
 
-from .models import Call, Decision, Finding, Incident, Report
+from .inference import Budget, Exhausted
+from .models import Assessment, Call, Decision, Finding, Incident, Report
 from .planners import offline, online
 from .providers import PROVIDERS
 from .sandbox import Evidence, search
+from .verification import check_review, offline_review, valid_refs, verify
 
 
 class State(TypedDict):
@@ -30,12 +32,20 @@ class State(TypedDict):
     calls: list[Call]
     hypotheses: list[str]
     decision: Decision | None
-    tokens: int | None
+    reviews: list[Assessment]
+    feedback: str
+    stalls: int
+    reason: str
     stop: str
 
 
 async def investigate(
-    incident: Incident, *, limit: int = 6, seconds: float = 30
+    incident: Incident,
+    *,
+    limit: int = 6,
+    seconds: float = 30,
+    llm_limit: int = 12,
+    token_limit: int = 24000,
 ) -> Report:
     """Investigate an alert within a bounded tool and time budget.
 
@@ -43,6 +53,8 @@ async def investigate(
         incident: Validated service and alert description.
         limit: Maximum queries before the final planning turn.
         seconds: Async deadline for the investigation loop.
+        llm_limit: Maximum provider requests including repairs and reviews.
+        token_limit: Input and output allowance shared by both nodes.
 
     Returns:
         A report with the trace and a null cause if no diagnosis was supported.
@@ -55,12 +67,16 @@ async def investigate(
     provider = PROVIDERS.get(mode)
     if mode != "offline" and provider is None:
         raise ValueError("Invalid PAGERZERO_MODE")
+    budget = Budget(llm_limit, token_limit)
     snapshot: State = {
         "rows": [],
         "calls": [],
         "hypotheses": [],
         "decision": None,
-        "tokens": 0,
+        "reviews": [],
+        "feedback": "",
+        "stalls": 0,
+        "reason": "",
         "stop": "",
     }
     client = None
@@ -74,44 +90,93 @@ async def investigate(
         Returns:
             Graph updates including a stop reason when planning ends.
         """
-        tokens = state["tokens"]
+        remaining = limit - len(state["calls"])
         if client is None:
             decision = offline(state["rows"], state["calls"])
         else:
-            decision, used = await online(
+            decision = await online(
                 client,
                 incident,
                 state["rows"],
                 state["calls"],
                 state["hypotheses"],
-                limit - len(state["calls"]),
+                remaining,
                 provider=provider,
+                budget=budget,
+                reviews=state["reviews"],
+                feedback=state["feedback"],
             )
-            tokens = tokens + used if tokens is not None and used is not None else None
         if decision is None:
-            return {"stop": "invalid_response", "tokens": tokens}
+            return {"stop": "invalid_response"}
         update = {
             "decision": decision,
             "hypotheses": state["hypotheses"] + [decision.hypothesis],
-            "tokens": tokens,
         }
-        if decision.query:
-            if len(state["calls"]) >= limit:
-                update["stop"] = "limit"
-        else:
-            finding = decision.finding
-            refs = set(finding.references)
-            sources = {
-                row.ref.split("/")[1] for row in state["rows"] if row.ref in refs
-            }
-            if refs.difference(row.ref for row in state["rows"]) or (
-                finding.probable_root_cause and len(sources) < 2
+        query = decision.query
+        if query:
+            if remaining <= 0:
+                update.update(stop="limit", reason="tool_calls")
+            elif any(
+                c.query.source == query.source
+                and c.query.contains.casefold() in query.contains.casefold()
+                for c in state["calls"]
             ):
-                update["stop"] = "invalid_evidence"
-            else:
-                update["stop"] = (
-                    "completed" if finding.probable_root_cause else "inconclusive"
+                # A prior substring search already covered every possible hit.
+                update.update(
+                    decision=None,
+                    stalls=state["stalls"] + 1,
+                    feedback="Query already covered. Choose a different source or broader filter.",
                 )
+                if state["stalls"]:
+                    update.update(stop="inconclusive", reason="stalled")
+        return update
+
+    async def evaluate(state: State) -> dict:
+        """Validate citations, then challenge the conclusion before accepting it."""
+        decision = state["decision"]
+        finding = decision.finding
+        rows = state["rows"]
+        remaining = limit - len(state["calls"])
+        if not valid_refs(finding.references, rows, bool(finding.probable_root_cause)):
+            return {"stop": "invalid_evidence"}
+        if not finding.probable_root_cause and client is not None:
+            return {"stop": "inconclusive", "reason": "planner_abstained"}
+        # A rejected proposal cannot become verified without new observations.
+        if state["reviews"] and state["reviews"][-1].after_calls == len(state["calls"]):
+            return {"stop": "inconclusive", "reason": "stalled"}
+        if client is None:
+            review = offline_review(finding, rows, decision.hypothesis)
+        else:
+            review = await verify(
+                client,
+                provider,
+                budget,
+                incident,
+                rows,
+                finding,
+                state["reviews"],
+                remaining,
+            )
+        if review is None:
+            return {"stop": "invalid_response"}
+        try:
+            review = check_review(review, finding, rows)
+        except ValueError:
+            return {"stop": "invalid_evidence", "reason": "invalid_review"}
+        assessment = Assessment(
+            **review.model_dump(), proposal=finding, after_calls=len(state["calls"])
+        )
+        update = {"reviews": state["reviews"] + [assessment]}
+        if review.verdict == "accept":
+            update.update(stop="completed", reason="verified")
+        elif review.verdict == "inconclusive":
+            update.update(stop="inconclusive", reason="insufficient_evidence")
+        elif remaining <= 0:
+            update.update(stop="limit", reason="tool_calls")
+        else:
+            update["feedback"] = (
+                review.feedback + " Suggested sources: " + ", ".join(review.recommended)
+            )
         return update
 
     def collect(state: State) -> dict:
@@ -128,18 +193,40 @@ async def investigate(
         results = search(incident.service, query)
         call = Call(
             query=query,
+            rationale=state["decision"].hypothesis,
             refs=[r.ref for r in results],
             latency_ms=(perf_counter() - before) * 1000,
         )
         unique = {row.ref: row for row in state["rows"] + results}
-        return {"rows": list(unique.values()), "calls": state["calls"] + [call]}
+        stalls = 0 if len(unique) > len(state["rows"]) else state["stalls"] + 1
+        update = {
+            "rows": list(unique.values()),
+            "calls": state["calls"] + [call],
+            "stalls": stalls,
+            "feedback": ""
+            if not stalls
+            else "No new evidence. Try a different source or broader query.",
+        }
+        if stalls >= 2:
+            update.update(stop="inconclusive", reason="stalled")
+        return update
+
+    def route(state: State) -> str:
+        """Route pending actions and short-circuit terminal states."""
+        if state["stop"]:
+            return END
+        if state["decision"] is None:
+            return "plan"
+        return "collect" if state["decision"].query else "evaluate"
 
     graph = StateGraph(State)
     graph.add_node("plan", plan)
     graph.add_node("collect", collect)
+    graph.add_node("evaluate", evaluate)
     graph.add_edge(START, "plan")
-    graph.add_conditional_edges("plan", lambda s: END if s["stop"] else "collect")
-    graph.add_edge("collect", "plan")
+    graph.add_conditional_edges("plan", route)
+    for node in ("collect", "evaluate"):
+        graph.add_conditional_edges(node, lambda s: END if s["stop"] else "plan")
     workflow = graph.compile()
     try:
         async with asyncio.timeout(seconds):
@@ -156,9 +243,11 @@ async def investigate(
                     )
             if not snapshot["stop"]:
                 async for state in workflow.astream(
-                    snapshot, {"recursion_limit": 2 * limit + 4}, stream_mode="values"
+                    snapshot, {"recursion_limit": 5 * limit + 10}, stream_mode="values"
                 ):
                     snapshot = state
+    except Exhausted as exc:
+        snapshot.update(stop="limit", reason=str(exc))
     except RateLimitError:
         snapshot["stop"] = "rate_limited"
     except AuthenticationError:
@@ -180,14 +269,16 @@ async def investigate(
             await client.close()
 
     stop = snapshot["stop"]
-    if stop in ("completed", "inconclusive"):
+    if stop == "completed" or snapshot["reason"] == "planner_abstained":
         finding = snapshot["decision"].finding
     else:
         finding = Finding(
             probable_root_cause=None,
             references=[],
             alternatives=["Insufficient evidence to distinguish causes"],
-            remediation="Review the trace and retry after resolving the stop condition.",
+            remediation=snapshot["reviews"][-1].feedback
+            if stop == "inconclusive" and snapshot["reviews"]
+            else "Review the trace and collect additional evidence.",
         )
     return Report(
         id=str(uuid4()),
@@ -199,6 +290,9 @@ async def investigate(
         evidence=snapshot["rows"],
         calls=snapshot["calls"],
         hypotheses=snapshot["hypotheses"],
-        tokens=snapshot["tokens"],
+        tokens=budget.tokens,
+        llm_calls=budget.calls,
+        reviews=snapshot["reviews"],
+        termination_reason=snapshot["reason"] or stop,
         latency_ms=(perf_counter() - start) * 1000,
     )

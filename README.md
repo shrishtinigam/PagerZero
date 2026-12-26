@@ -14,7 +14,7 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 
 | Capability | Available in the MVP | Planned |
 |---|---|---|
-| Agentic Workflows | Stateful LangGraph execution, hypothesis tracking, citation checks | Hypothesis verification and follow-up queries |
+| Agentic Workflows | Stateful LangGraph execution, hypothesis verification, follow-up queries and citation checks | — |
 | Hybrid RAG | Substring search over synthetic incident history | BM25, vector embeddings and reciprocal rank fusion |
 | Tool Orchestration | Read-only queries across logs, metrics, deployments and incidents | MCP, semantic tool discovery and function calling |
 | Adaptive Inference | Offline rules, OpenAI or Groq, early stopping and fixed budgets | Model routing and dynamic reasoning budgets |
@@ -44,4 +44,4 @@ python -m uvicorn pagerzero.api:app --reload
 | `openai` | `gpt-4.1-mini` | `OPENAI_API_KEY` |
 | `groq` | `qwen/qwen3.8-27b` | `GROQ_API_KEY` |
 
-[Setup & Docker](docs/setup.md) · [Six synthetic fixtures](evaluate.py) · [Tests](tests/) · [Changelog](changelog.md)
+[Setup & Docker](docs/setup.md) · [Nine synthetic fixtures](evaluate.py) · [Tests](tests/) · [Changelog](changelog.md) · [Investigation benchmark](docs/investigation.md)

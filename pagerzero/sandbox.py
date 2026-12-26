@@ -62,6 +62,24 @@ samples = {
         "logging format updated",
         "Expired proxy cert blocked connections. Renewed certificate.",
     ),
+    "proxy": (
+        "upstream TLS: certificate expired; peer cert past notAfter",
+        "handshake_errors_s=0,1,190",
+        "cache memory reduced for static assets",
+        "Cache misses caused an earlier slowdown.",
+    ),
+    "export": (
+        "write failed ENOSPC /spool",
+        "disk_used_pct=21,20,19",
+        "no runtime changes",
+        "Disk full on an unrelated host last month.",
+    ),
+    "search": (
+        "one client request cancelled",
+        "cpu_pct=22,24,21",
+        "version metadata unavailable",
+        "No prior investigation available.",
+    ),
     "unknown": (
         "health probe passed",
         "cpu_pct=25,26,24",

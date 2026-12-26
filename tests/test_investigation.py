@@ -1,0 +1,298 @@
+"""Regression tests for investigation control flow without external requests."""
+
+import asyncio
+
+import pytest
+
+from pagerzero import agent
+from pagerzero.inference import Budget, Exhausted
+from pagerzero.models import Decision, Finding, Hypothesis, Incident, Report, Review
+from pagerzero.sandbox import Query, Source
+
+alert = Incident(service="auth", description="Rejected requests")
+logs = "auth/logs/3"
+metric = "auth/metrics/2"
+change = "auth/deployments/2"
+
+
+def query(source, contains=""):
+    return Decision(
+        hypothesis="Check " + source,
+        query=Query(source=source, contains=contains),
+        finding=None,
+    )
+
+
+def propose(*refs):
+    return Decision(
+        hypothesis="Verify trigger",
+        query=None,
+        finding=Finding(
+            probable_root_cause="Key rotation" if change in refs else "JWT rejection",
+            references=list(refs),
+            alternatives=["Client issue"],
+            remediation="Check the signing keys",
+        ),
+    )
+
+
+def assessment(*refs, verdict="accept", contradiction=None):
+    return Review(
+        symptom="JWT rejection",
+        verdict=verdict,
+        feedback="Verify release change",
+        recommended=[Source.deployments],
+        candidates=[
+            Hypothesis(
+                id="A",
+                claim="Key change",
+                status="supported" if verdict == "accept" else "weakened",
+                supporting=list(refs),
+                contradicting=[contradiction] if contradiction else [],
+                questions=[],
+            ),
+            Hypothesis(
+                id="B",
+                claim="Client issue",
+                status="rejected" if change in refs else "proposed",
+                supporting=[],
+                contradicting=[change] if change in refs else [],
+                questions=[],
+            ),
+        ],
+    )
+
+
+def scripted(monkeypatch, decisions, verdicts, **limits):
+    monkeypatch.setenv("PAGERZERO_MODE", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "mock")
+    plans = iter(decisions)
+    reviews = iter(verdicts)
+
+    async def plan(*args, **kwargs):
+        if kwargs["reviews"] and not any(
+            c.query.source == Source.deployments for c in args[3]
+        ):
+            assert "release" in kwargs["feedback"]
+        return next(plans)
+
+    async def verify(*args):
+        return next(reviews)
+
+    monkeypatch.setattr(agent, "online", plan)
+    monkeypatch.setattr(agent, "verify", verify)
+    return asyncio.run(agent.investigate(alert, **limits))
+
+
+first = [query("logs"), query("metrics"), propose(logs, metric)]
+
+
+def test_premature_proposal_replanned(monkeypatch):
+    report = scripted(
+        monkeypatch,
+        first + [query("deployments"), propose(logs, metric, change)],
+        [
+            assessment(logs, metric, verdict="investigate"),
+            assessment(logs, metric, change),
+        ],
+    )
+    assert report.stop == "completed"
+    assert report.finding.probable_root_cause == "Key rotation"
+    assert [r.candidates[0].status for r in report.reviews] == ["weakened", "supported"]
+    assert report.reviews[1].candidates[1].status == "rejected"
+    assert report.calls[-1].rationale == "Check deployments"
+    assert len(report.calls) == 3
+
+
+def test_conflict_blocks_acceptance(monkeypatch):
+    report = scripted(
+        monkeypatch,
+        first + [query("deployments"), propose(logs, metric)],
+        [
+            assessment(logs, metric, verdict="investigate"),
+            assessment(logs, metric, contradiction=change),
+        ],
+        limit=3,
+    )
+    assert report.stop == "limit" and report.termination_reason == "tool_calls"
+    assert report.reviews[-1].verdict == "investigate"
+    assert report.finding.probable_root_cause is None
+
+
+def test_fabricated_review_reference(monkeypatch):
+    report = scripted(monkeypatch, first, [assessment(logs, metric, "fake")])
+    assert report.stop == "invalid_evidence"
+    assert not report.finding.probable_root_cause
+
+
+def test_insufficient_evidence(monkeypatch):
+    report = scripted(
+        monkeypatch, first, [assessment(logs, metric, verdict="inconclusive")]
+    )
+    assert report.stop == "inconclusive" and not report.finding.probable_root_cause
+
+
+def test_duplicate_and_subset_queries_stall(monkeypatch):
+    report = scripted(
+        monkeypatch,
+        [query("logs", "jwt"), query("logs", "JWT"), query("logs", "JWT rejected")],
+        [],
+    )
+    assert report.termination_reason == "stalled"
+    assert len(report.calls) == 1
+
+
+def test_empty_queries_stall(monkeypatch):
+    report = scripted(
+        monkeypatch, [query("logs", "missing"), query("history", "absent")], []
+    )
+    assert report.stop == "inconclusive" and report.termination_reason == "stalled"
+
+
+@pytest.mark.parametrize(
+    "limits,reason", [({"llm_limit": 0}, "llm_calls"), ({"token_limit": 1}, "tokens")]
+)
+def test_no_request_without_budget(monkeypatch, limits, reason):
+    monkeypatch.setenv("PAGERZERO_MODE", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "mock")
+    report = asyncio.run(agent.investigate(alert, **limits))
+    assert report.stop == "limit" and report.termination_reason == reason
+    assert report.llm_calls == 0
+
+
+def test_repair_cannot_exceed_budget():
+    budget = Budget(1, 600)
+    assert 0 < budget.reserve([], {}) < 600
+    with pytest.raises(Exhausted, match="llm_calls"):
+        budget.reserve([], {})
+
+
+def test_pre_review_report_still_loads(monkeypatch):
+    monkeypatch.setenv("PAGERZERO_MODE", "offline")
+    data = asyncio.run(agent.investigate(alert)).model_dump(
+        exclude={"reviews", "termination_reason", "llm_calls"}
+    )
+    for call in data["calls"]:
+        del call["rationale"]
+    restored = Report.model_validate(data)
+    assert not restored.reviews and restored.calls[0].rationale == ""
+
+
+@pytest.mark.parametrize("mode", ["openai", "groq"])
+@pytest.mark.parametrize("max_calls", [3, 4])
+def test_real_sdk_review_budget(monkeypatch, mode, max_calls):
+    import json
+
+    import httpx
+
+    monkeypatch.setenv("PAGERZERO_MODE", mode)
+    monkeypatch.setenv(mode.upper() + "_API_KEY", "mock")
+    monkeypatch.delenv("PAGERZERO_MODEL", raising=False)
+    responses = iter([*first, assessment(logs, metric)])
+    requests = []
+
+    async def send(self, request, **kwargs):
+        schema = json.loads(request.content)["response_format"]["json_schema"]
+        requests.append(schema["name"])
+        if schema["name"] == "review":
+            fields = schema["schema"]["$defs"]["Hypothesis"]["properties"]
+            assert set(fields["supporting"]["items"]["enum"]) == {
+                "auth/logs/1",
+                "auth/logs/2",
+                logs,
+                metric,
+                "auth/metrics/1",
+            }
+            assert fields["supporting"]["items"] == fields["contradicting"]["items"]
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "id": "test",
+                "model": "mock",
+                "created": 0,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": next(responses).model_dump_json(),
+                        },
+                    }
+                ],
+                "usage": {
+                    "total_tokens": 50,
+                    "prompt_tokens": 30,
+                    "completion_tokens": 20,
+                },
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    result = asyncio.run(agent.investigate(alert, llm_limit=max_calls))
+    assert requests == ["decision", "decision", "decision", "review"][:max_calls]
+    assert result.llm_calls == max_calls and result.tokens == 50 * max_calls
+    if max_calls == 3:
+        assert result.stop == "limit" and result.termination_reason == "llm_calls"
+        assert result.finding.probable_root_cause is None
+    else:
+        assert result.stop == "completed"
+        assert result.reviews[0].proposal == result.finding
+        assert result.reviews[0].after_calls == 2
+
+
+def test_no_confirmation_without_new_support(monkeypatch):
+    report = scripted(
+        monkeypatch,
+        first + [propose(logs, metric)],
+        [assessment(logs, metric, verdict="investigate")],
+    )
+    assert report.termination_reason == "stalled"
+    assert report.finding.probable_root_cause is None
+
+
+@pytest.mark.parametrize("problem", ["alternative", "question", "duplicate_id"])
+def test_competing_evidence_cannot_be_ignored(monkeypatch, problem):
+    review = assessment(logs, metric)
+    if problem == "alternative":
+        review.candidates[1].status = "supported"
+    elif problem == "duplicate_id":
+        review.candidates[1].id = review.candidates[0].id
+    else:
+        review.candidates[0].questions = ["What changed?"]
+    report = scripted(monkeypatch, first, [review], limit=2)
+    assert report.stop == ("invalid_evidence" if problem == "duplicate_id" else "limit")
+    assert report.finding.probable_root_cause is None
+
+
+def test_two_non_live_sources_cannot_establish_current_failure(monkeypatch):
+    past = "auth/history/1"
+    report = scripted(
+        monkeypatch,
+        [query("deployments"), query("history"), propose(change, past)],
+        [assessment(change, past)],
+        limit=2,
+    )
+    assert report.stop == "limit" and report.finding.probable_root_cause is None
+
+
+def test_wrong_or_overlapping_references_fail_validation():
+    review = assessment(logs, metric)
+    obj = review.model_dump()
+    obj["candidates"][0]["contradicting"] = [metric]
+    with pytest.raises(ValueError):
+        Review.model_validate(obj)
+
+
+def test_trigger_score_requires_correct_citation_and_numbers():
+    from benchmark import supported
+
+    finding = propose(logs, metric).finding
+    finding.probable_root_cause = "pool reduced from 40 to 4"
+    assert not supported("checkout", finding)
+    finding.references = ["checkout/deployments/2"]
+    assert supported("checkout", finding)
+    finding.probable_root_cause = "pool size 40"
+    assert not supported("checkout", finding)

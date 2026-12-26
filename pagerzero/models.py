@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .providers import Mode
-from .sandbox import Evidence, Query, samples
+from .sandbox import Evidence, Query, Source, samples
 
 Text = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"\S")]
 
@@ -75,6 +75,50 @@ class Call(BaseModel):
     query: Query
     refs: list[str]
     latency_ms: float
+    rationale: str = ""
+
+
+class Hypothesis(BaseModel):
+    """One version of a candidate explanation, identified across reviews by ID."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Text
+    claim: Text
+    status: Literal["proposed", "supported", "weakened", "rejected"]
+    supporting: list[str]
+    contradicting: list[str]
+    questions: list[Text]
+
+
+class Review(BaseModel):
+    """The first candidate evaluates the proposed diagnosis. Others compete with it."""
+
+    model_config = ConfigDict(extra="forbid")
+    symptom: Text
+    candidates: list[Hypothesis] = Field(min_length=2, max_length=4)
+    verdict: Literal["accept", "investigate", "inconclusive"]
+    feedback: Text
+    recommended: list[Source]
+
+    @model_validator(mode="after")
+    def distinct_candidates(self) -> "Review":
+        """Require unique candidate IDs and unambiguous evidence polarity."""
+        if len({c.id for c in self.candidates}) != len(self.candidates):
+            raise ValueError("Duplicate hypothesis IDs")
+        if any(
+            set(c.supporting).intersection(c.contradicting) for c in self.candidates
+        ):
+            raise ValueError(
+                "One reference cannot support and contradict the same claim"
+            )
+        return self
+
+
+class Assessment(Review):
+    """Bind the evaluator response to the actual proposal and tool count."""
+
+    proposal: Finding
+    after_calls: int
 
 
 class Report(BaseModel):
@@ -102,3 +146,6 @@ class Report(BaseModel):
     calls: list[Call]
     latency_ms: float
     tokens: int | None
+    reviews: list[Assessment] = Field(default_factory=list)
+    llm_calls: int = 0
+    termination_reason: str = ""

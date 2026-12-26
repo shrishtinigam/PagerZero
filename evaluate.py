@@ -11,6 +11,9 @@ cases = {
     "auth": ("Users cannot sign in", ("signing key", "jwks", "key rotation")),
     "gateway": ("Upstream connections failing", ("expired", "expiration")),
     "catalog": ("Product page latency spiking", ("eviction", "cache memory")),
+    "proxy": ("Upstream requests failing", ("expired", "expiration")),
+    "export": ("Exports fail to save", ()),
+    "search": ("Intermittent search slowness", ()),
     "unknown": ("Brief alert without user impact", ()),
 }
 

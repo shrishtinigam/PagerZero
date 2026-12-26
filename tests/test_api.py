@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from evaluate import cases, matches
 from pagerzero import agent
 from pagerzero.api import app
+from pagerzero.inference import Budget
 from pagerzero.models import Decision, Finding, Incident
 from pagerzero.providers import PROVIDERS
 from pagerzero.sandbox import Query, Source, search
@@ -32,7 +33,11 @@ def test_roundtrip(service):
     assert data["stop"] == ("completed" if labels else "inconclusive")
     assert matches(data["finding"]["probable_root_cause"], labels)
     assert set(data["finding"]["references"]) <= {r["ref"] for r in data["evidence"]}
-    assert len(data["calls"]) == 4 and data["tokens"] == 0 and data["latency_ms"] > 0
+    assert (
+        len(data["calls"]) == (3 if labels else 2)
+        and data["tokens"] == 0
+        and data["latency_ms"] > 0
+    )
 
 
 def test_validation():
@@ -73,13 +78,25 @@ def test_dynamic_planner(monkeypatch, forged):
     monkeypatch.setenv("PAGERZERO_MODE", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
 
-    async def fake(client, incident, rows, calls, hypotheses, remaining, *, provider):
+    async def fake(
+        client,
+        incident,
+        rows,
+        calls,
+        hypotheses,
+        remaining,
+        *,
+        provider,
+        budget,
+        **kwargs,
+    ):
+        budget.tokens += 10 if len(calls) < 2 else 20
         if len(calls) < 2:
             query = Query(
                 source=[Source.metrics, Source.logs][len(calls)],
                 contains=["disk", "ENOSPC"][len(calls)],
             )
-            return Decision(hypothesis="Disk full", query=query, finding=None), 10
+            return Decision(hypothesis="Disk full", query=query, finding=None)
         refs = [row.ref for row in rows]
         if forged:
             refs.append("fake")
@@ -92,8 +109,14 @@ def test_dynamic_planner(monkeypatch, forged):
                 alternatives=["Quota"],
                 remediation="Archive files",
             ),
-        ), 20
+        )
 
+    async def assess(
+        client, provider, budget, incident, rows, finding, reviews, remaining
+    ):
+        return agent.offline_review(finding, rows, "Disk full")
+
+    monkeypatch.setattr(agent, "verify", assess)
     monkeypatch.setattr(agent, "online", fake)
     report = asyncio.run(agent.investigate(incident))
     assert report.tokens == 40
@@ -145,9 +168,19 @@ def test_openai_protocol(monkeypatch):
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
         ) as client:
             rows = search("worker", Query(source=Source.logs, contains=""))
-            decision, tokens = await online(
-                client, incident, rows, [], [], 4, provider=PROVIDERS["openai"]
+            budget = Budget()
+            decision = await online(
+                client,
+                incident,
+                rows,
+                [],
+                [],
+                4,
+                provider=PROVIDERS["openai"],
+                budget=budget,
+                reviews=[],
+                feedback="",
             )
-            assert decision.query.source == Source.metrics and tokens == 35
+            assert decision.query.source == Source.metrics and budget.tokens == 35
 
     asyncio.run(run())

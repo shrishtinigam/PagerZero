@@ -141,7 +141,7 @@ def test_provider(provider, case, stop, monkeypatch):
 def test_final_turn_requires_finding():
     from pagerzero.planners import _decision_format
 
-    _, fmt = _decision_format([], 0, strict=True)
-    props = fmt["json_schema"]["schema"]["properties"]
+    _, fmt = _decision_format([], 0)
+    props = fmt["properties"]
     assert props["query"] == {"type": "null"}
     assert props["finding"] == {"$ref": "#/$defs/Finding"}
