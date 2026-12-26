@@ -1,7 +1,8 @@
 # PagerZero
 **Adaptive Agentic AI for Automated Incident Investigation**
 
-- **Goal** — Automate root cause analysis (RCA) through adaptive reasoning, dynamic tool orchestration and retrieval-augmented generation.
+PagerZero is an open-source AI engineering project exploring automated root cause analysis (RCA) through adaptive reasoning, dynamic tool orchestration, and retrieval-augmented generation.
+
 - **Inputs** — Production alerts, logs, metrics, deployment history and technical documentation.
 - **Output** — Probable root causes, supporting evidence, alternative hypotheses and remediation steps.
 
@@ -17,7 +18,7 @@
 | Hybrid RAG | Substring search over synthetic incident history | BM25, vector embeddings and reciprocal rank fusion |
 | Tool Orchestration | Read-only queries across logs, metrics, deployments and incidents | MCP, semantic tool discovery and function calling |
 | Adaptive Inference | Offline rules, OpenAI or Groq, early stopping and fixed budgets | Model routing and dynamic reasoning budgets |
-| Agent Memory | In-memory investigation state and SQLite reports | Persistent checkpointing and experience retrieval |
+| Persistence & Memory | In-memory investigation state and SQLite reports | Persistent checkpointing and experience retrieval |
 | Observability | Execution traces, token usage and latency | Inference costs |
 
 ## Quick Start
