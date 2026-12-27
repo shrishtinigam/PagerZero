@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [NEW] Review competing explanations, request follow-up evidence and record verdicts in RCA reports.
+- [UPDATE] Stop stalled investigations and share request and token limits across planning and review.
 - [FIX] Constrain planner decisions to the available evidence and retry malformed model output once per turn.
 - [NEW] Run investigations on Groq with Qwen3.8 27B using GROQ_API_KEY.
 - [UPDATE] Reports distinguish missing or rejected credentials, rate limits and invalid model output.
