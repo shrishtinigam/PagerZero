@@ -28,9 +28,20 @@
 | search | deployments, logs | Inconclusive after review |
 | unknown | metrics, deployments | Planner abstained |
 
-## Final live rerun (partial)
+## Final Groq runs (2026-12-27)
 
-Restricted generated references to observed IDs and tightened review validation after the first revision. Checkout passed after a follow-up (3 tools, 7 requests, 5,264 tokens, 13.47 s). Worker, auth and gateway hit the provider's daily request quota. The run stopped there. Full live results for the final revision remain unavailable. OpenAI was tested with mocked responses only.
+Commit `7feee35` restricted references to observed IDs and tightened candidate validation. The initial quota-limited attempt is excluded. OpenAI used mocked responses only.
+
+| Pass | Keyword | Trigger or abstention | Premature | Errors | Tools / case | Mean latency | Tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 7/9 | 7/9 | 1/9 | 0 | 2.78 | 5.77 s | 41,650 |
+| 2 | 7/9 | 7/9 | 1/9 | 0 | 2.67 | 5.11 s | 38,711 |
+| 3 | 5/9 | 5/9 | 0/9 | 2 | 2.56 | 5.30 s | 36,413 |
+
+- 19/27 trigger or abstention matches across nine repeated fixtures. 161 requests and 116,774 reported tokens.
+- Auth cited the signer change twice. Pass 2 stopped at the rejected JWT key.
+- Pass 3 reached the worker request budget and rejected invalid catalog citations.
+- Export, search and unknown correctly abstained in all three passes.
 
 ## Reproduce
 

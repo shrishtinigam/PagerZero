@@ -72,3 +72,14 @@ SQLite stores the final report including the call trace, investigation duration 
 `evaluate.py` keeps answer labels outside the runtime and checks keywords plus abstention. These fixed examples test regressions and cannot establish real-world accuracy.
 
 [Long-term design](https://github.com/user-attachments/assets/e7541ca9-4d66-4a6a-917a-fe2bd949f4be) includes MCP, hybrid retrieval, routing, memory, benchmarking, a dashboard and PagerDuty. Those remain future work.
+
+## Development checks
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
+python -m ruff format --check .
+python -m pytest -q
+```
+
+These checks run locally without provider credentials.
