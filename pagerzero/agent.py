@@ -17,9 +17,18 @@ from openai import (
     RateLimitError,
 )
 
+from .analysis import AnalysisQuery, TelemetryIndex
 from .inference import Budget, Exhausted
-from .models import Assessment, Call, Decision, Finding, Incident, Report
-from .planners import offline, online
+from .models import (
+    AnalysisDecision,
+    Assessment,
+    Call,
+    Decision,
+    Finding,
+    Incident,
+    Report,
+)
+from .planners import offline, offline_analysis, online
 from .providers import PROVIDERS
 from .telemetry import Evidence, Snapshot
 from .verification import check_review, offline_review, valid_refs, verify
@@ -31,7 +40,7 @@ class State(TypedDict):
     rows: list[Evidence]
     calls: list[Call]
     hypotheses: list[str]
-    decision: Decision | None
+    decision: Decision | AnalysisDecision | None
     reviews: list[Assessment]
     feedback: str
     stalls: int
@@ -42,7 +51,7 @@ class State(TypedDict):
 async def investigate(
     incident: Incident,
     *,
-    telemetry: Snapshot | None = None,
+    telemetry: Snapshot | TelemetryIndex | None = None,
     limit: int = 6,
     seconds: float = 30,
     llm_limit: int = 12,
@@ -88,6 +97,8 @@ async def investigate(
         "stop": "",
     }
     client = None
+    indexed = isinstance(telemetry, TelemetryIndex)
+    services = None
 
     async def plan(state: State) -> dict:
         """Choose the next query or validate a final diagnosis.
@@ -100,7 +111,11 @@ async def investigate(
         """
         remaining = limit - len(state["calls"])
         if client is None:
-            decision = offline(state["rows"], state["calls"], telemetry.sources)
+            decision = (
+                offline_analysis(state["calls"], telemetry.sources)
+                if indexed
+                else offline(state["rows"], state["calls"], telemetry.sources)
+            )
         else:
             decision = await online(
                 client,
@@ -114,6 +129,7 @@ async def investigate(
                 reviews=state["reviews"],
                 feedback=state["feedback"],
                 available=telemetry.sources,
+                services=services,
             )
         if decision is None:
             return {"stop": "invalid_response"}
@@ -123,16 +139,21 @@ async def investigate(
         }
         query = decision.query
         if query:
-            if query.source not in telemetry.sources:
+            if (
+                isinstance(query, AnalysisQuery) != indexed
+                or query.source not in telemetry.sources
+            ):
                 return {"stop": "invalid_response", "reason": "unavailable_source"}
             if remaining <= 0:
                 update.update(stop="limit", reason="tool_calls")
             elif any(
-                c.query.source == query.source
+                c.query == query
+                if indexed
+                else c.query.source == query.source
                 and c.query.contains.casefold() in query.contains.casefold()
                 for c in state["calls"]
             ):
-                # A prior substring search already covered every possible hit.
+                # Indexed pages may contain new hits even after a broad search.
                 update.update(
                     decision=None,
                     stalls=state["stalls"] + 1,
@@ -253,6 +274,8 @@ async def investigate(
                         max_retries=0,
                         timeout=seconds,
                     )
+            if indexed and client is not None:
+                services = await asyncio.to_thread(telemetry.list_services)
             if not snapshot["stop"]:
                 async for state in workflow.astream(
                     snapshot, {"recursion_limit": 5 * limit + 10}, stream_mode="values"

@@ -46,4 +46,4 @@ python -m uvicorn pagerzero.api:app --reload
 
 [Setup & Docker](docs/setup.md) · [Nine synthetic fixtures](evaluate.py) · [Tests](tests/) · [Changelog](changelog.md) · [Investigation benchmark](docs/investigation.md)
 
-[Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md)
+[Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md) | [Telemetry tools](docs/telemetry.md#analysis-tools)

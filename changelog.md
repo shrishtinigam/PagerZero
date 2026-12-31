@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+- [NEW] Compare metric shifts, inspect exact log matches and follow trace spans in indexed telemetry.
 - [NEW] Check local RCAEval telemetry files offline without model calls.
 - [UPDATE] Load synthetic incidents from JSON and limit queries to available sources.
 

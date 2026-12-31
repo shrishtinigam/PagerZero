@@ -107,7 +107,8 @@ def check_review(review: Review, finding: Finding, rows: list[Evidence]) -> Revi
         or not valid_refs(primary.supporting, rows, True)
         or not set(primary.supporting) <= set(finding.references)
         or not any(
-            ref.split("/")[1] in ("logs", "metrics") for ref in primary.supporting
+            ref.split("/")[1] in ("logs", "metrics", "traces")
+            for ref in primary.supporting
         )
         or any(c.status == "supported" for c in candidates[1:])
     ):

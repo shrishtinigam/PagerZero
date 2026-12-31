@@ -1,9 +1,10 @@
 """Validate incidents, planner decisions and reports."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .analysis import AnalysisQuery
 from .providers import Mode
 from .telemetry import Evidence, Query, Source
 
@@ -28,16 +29,16 @@ class Finding(BaseModel):
     remediation: Text
 
 
-class Decision(BaseModel):
+class _Action[T](BaseModel):
     """Request one query or conclude the investigation with a finding."""
 
     model_config = ConfigDict(extra="forbid")
     hypothesis: Text
-    query: Query | None
+    query: T | None
     finding: Finding | None
 
     @model_validator(mode="after")
-    def one_action(self) -> "Decision":
+    def one_action(self) -> Self:
         """Enforce a single action per planner turn.
 
         Returns:
@@ -51,10 +52,18 @@ class Decision(BaseModel):
         return self
 
 
+class Decision(_Action[Query]):
+    """Select a small snapshot query."""
+
+
+class AnalysisDecision(_Action[AnalysisQuery]):
+    """Select an indexed analysis operation."""
+
+
 class Call(BaseModel):
     """Record a query, the references it returned and its runtime."""
 
-    query: Query
+    query: Query | AnalysisQuery
     refs: list[str]
     latency_ms: float
     rationale: str = ""
