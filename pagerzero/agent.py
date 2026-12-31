@@ -21,7 +21,7 @@ from .inference import Budget, Exhausted
 from .models import Assessment, Call, Decision, Finding, Incident, Report
 from .planners import offline, online
 from .providers import PROVIDERS
-from .sandbox import Evidence, search
+from .telemetry import Evidence, Snapshot
 from .verification import check_review, offline_review, valid_refs, verify
 
 
@@ -42,6 +42,7 @@ class State(TypedDict):
 async def investigate(
     incident: Incident,
     *,
+    telemetry: Snapshot | None = None,
     limit: int = 6,
     seconds: float = 30,
     llm_limit: int = 12,
@@ -51,6 +52,7 @@ async def investigate(
 
     Args:
         incident: Validated service and alert description.
+        telemetry: Evidence for this incident. Defaults to the synthetic sandbox.
         limit: Maximum queries before the final planning turn.
         seconds: Async deadline for the investigation loop.
         llm_limit: Maximum provider requests including repairs and reviews.
@@ -62,6 +64,12 @@ async def investigate(
     Raises:
         ValueError: If PAGERZERO_MODE selects an unknown planner.
     """
+    if telemetry is None:
+        from .sandbox import samples
+
+        telemetry = samples[incident.service]
+    if telemetry.service != incident.service:
+        raise ValueError("Snapshot does not match incident")
     start = perf_counter()
     mode = os.getenv("PAGERZERO_MODE", "offline")
     provider = PROVIDERS.get(mode)
@@ -92,7 +100,7 @@ async def investigate(
         """
         remaining = limit - len(state["calls"])
         if client is None:
-            decision = offline(state["rows"], state["calls"])
+            decision = offline(state["rows"], state["calls"], telemetry.sources)
         else:
             decision = await online(
                 client,
@@ -105,6 +113,7 @@ async def investigate(
                 budget=budget,
                 reviews=state["reviews"],
                 feedback=state["feedback"],
+                available=telemetry.sources,
             )
         if decision is None:
             return {"stop": "invalid_response"}
@@ -114,6 +123,8 @@ async def investigate(
         }
         query = decision.query
         if query:
+            if query.source not in telemetry.sources:
+                return {"stop": "invalid_response", "reason": "unavailable_source"}
             if remaining <= 0:
                 update.update(stop="limit", reason="tool_calls")
             elif any(
@@ -156,6 +167,7 @@ async def investigate(
                 finding,
                 state["reviews"],
                 remaining,
+                telemetry.sources,
             )
         if review is None:
             return {"stop": "invalid_response"}
@@ -190,7 +202,7 @@ async def investigate(
         """
         before = perf_counter()
         query = state["decision"].query
-        results = search(incident.service, query)
+        results = telemetry.search(query)
         call = Call(
             query=query,
             rationale=state["decision"].hypothesis,

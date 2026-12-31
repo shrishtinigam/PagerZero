@@ -3,3 +3,7 @@
 !pagerzero
 !pagerzero/*.py
 **/__pycache__
+
+!fixtures/
+!fixtures/synthetic/
+!fixtures/synthetic/*.json

@@ -2,6 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && mkdir /data && chown 10001 /data
+COPY fixtures/synthetic ./fixtures/synthetic
 COPY pagerzero ./pagerzero
 ENV PAGERZERO_DB=/data/pagerzero.sqlite3
 USER 10001

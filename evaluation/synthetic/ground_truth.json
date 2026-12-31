@@ -1,0 +1,81 @@
+{
+  "checkout": {
+    "keywords": [
+      "pool",
+      "connection"
+    ],
+    "trigger": [
+      "pool",
+      "40",
+      "4"
+    ],
+    "require_all": true,
+    "reference": "checkout/deployments/2"
+  },
+  "worker": {
+    "keywords": [
+      "disk",
+      "space",
+      "spool"
+    ],
+    "trigger": [
+      "capture",
+      "debug"
+    ],
+    "require_all": false,
+    "reference": "worker/deployments/2"
+  },
+  "auth": {
+    "keywords": [
+      "signing key",
+      "jwks",
+      "key rotation"
+    ],
+    "trigger": [
+      "rotation",
+      "rotat",
+      "switched",
+      "switch",
+      "k41",
+      "rollover"
+    ],
+    "require_all": false,
+    "reference": "auth/deployments/2"
+  },
+  "gateway": {
+    "keywords": [
+      "expired",
+      "expiration"
+    ]
+  },
+  "catalog": {
+    "keywords": [
+      "eviction",
+      "cache memory"
+    ],
+    "trigger": [
+      "128",
+      "reduc",
+      "decreas",
+      "shrink",
+      "lower"
+    ],
+    "require_all": false,
+    "reference": "catalog/deployments/2"
+  },
+  "proxy": {
+    "keywords": [
+      "expired",
+      "expiration"
+    ]
+  },
+  "export": {
+    "keywords": []
+  },
+  "search": {
+    "keywords": []
+  },
+  "unknown": {
+    "keywords": []
+  }
+}

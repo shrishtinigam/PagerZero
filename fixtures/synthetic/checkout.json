@@ -1,0 +1,22 @@
+{
+  "service": "checkout",
+  "description": "Checkout requests timing out",
+  "records": {
+    "logs": [
+      "09:54Z INFO ready",
+      "10:01Z INFO probe ok",
+      "10:02Z SQL acquire timeout after 3000ms"
+    ],
+    "metrics": [
+      "09:50/10:00/10:05Z requests_s=501,510,498",
+      "09:50/10:00/10:05Z pool_waiters=0,1,48"
+    ],
+    "deployments": [
+      "Yesterday v1.8 baseline",
+      "09:58Z v1.9 pool max 40 -> 4"
+    ],
+    "history": [
+      "INC-117 last month: Pool saturation during traffic surge. Raised connection ceiling."
+    ]
+  }
+}
