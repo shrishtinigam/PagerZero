@@ -56,8 +56,14 @@ from evaluation.rcaeval import index_case
 from pagerzero.analysis import AnalysisQuery
 
 with index_case(Path("data/rcaeval/case-001"), "case-001") as index:
-    query = AnalysisQuery(tool="analyze_latency", service="emailservice",
-                          term="", level="", window="after", offset=0)
+    query = AnalysisQuery(
+        tool="analyze_latency",
+        service="emailservice",
+        term="",
+        level="",
+        window="after",
+        offset=0,
+    )
     for row in index.search(query):
         print(row.ref, row.text)
 ```
