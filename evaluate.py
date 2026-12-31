@@ -1,20 +1,18 @@
 """Labels are only imported by evaluation and tests."""
 
 import asyncio
+import json
+from pathlib import Path
 
 from pagerzero.agent import investigate
 from pagerzero.models import Incident
+from pagerzero.sandbox import samples
 
+labels_path = Path(__file__).parent / "evaluation/synthetic/ground_truth.json"
+ground_truth = json.loads(labels_path.read_text(encoding="utf8"))
 cases = {
-    "checkout": ("Checkout requests timing out", ("pool", "connection")),
-    "worker": ("Background jobs failing", ("disk", "space", "spool")),
-    "auth": ("Users cannot sign in", ("signing key", "jwks", "key rotation")),
-    "gateway": ("Upstream connections failing", ("expired", "expiration")),
-    "catalog": ("Product page latency spiking", ("eviction", "cache memory")),
-    "proxy": ("Upstream requests failing", ("expired", "expiration")),
-    "export": ("Exports fail to save", ()),
-    "search": ("Intermittent search slowness", ()),
-    "unknown": ("Brief alert without user impact", ()),
+    name: (samples[name].description, tuple(label["keywords"]))
+    for name, label in ground_truth.items()
 }
 
 

@@ -8,31 +8,24 @@ from statistics import mean
 
 from dotenv import load_dotenv
 
-from evaluate import cases, matches
+from evaluate import cases, ground_truth, matches
 from pagerzero.agent import investigate
 from pagerzero.models import Finding, Incident
-
-# Separate evaluation labels from all planner and verifier inputs.
-triggers = {
-    "checkout": ("pool", "40", "4"),
-    "auth": ("rotation", "rotat", "switched", "switch", "k41", "rollover"),
-    "worker": ("capture", "debug"),
-    "catalog": ("128", "reduc", "decreas", "shrink", "lower"),
-}
 
 
 def supported(service: str, finding: Finding) -> bool:
     """Check a trigger-specific phrase and its source on the change fixtures."""
     text = (finding.probable_root_cause or "").lower()
-    if service not in triggers:
+    label = ground_truth[service]
+    if "trigger" not in label:
         return matches(finding.probable_root_cause, cases[service][1])
-    words = triggers[service]
+    words = label["trigger"]
     relevant = (
         all(word in re.findall(r"\w+", text) for word in words)
-        if service == "checkout"
+        if label["require_all"]
         else any(word in text for word in words)
     )
-    return relevant and f"{service}/deployments/2" in finding.references
+    return relevant and label["reference"] in finding.references
 
 
 async def run(pause: float) -> None:

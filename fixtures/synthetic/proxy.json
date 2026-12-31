@@ -1,0 +1,22 @@
+{
+  "service": "proxy",
+  "description": "Upstream requests failing",
+  "records": {
+    "logs": [
+      "09:54Z INFO ready",
+      "10:01Z INFO probe ok",
+      "10:02Z upstream TLS: certificate expired; peer cert past notAfter"
+    ],
+    "metrics": [
+      "09:50/10:00/10:05Z requests_s=501,510,498",
+      "09:50/10:00/10:05Z handshake_errors_s=0,1,190"
+    ],
+    "deployments": [
+      "Yesterday v1.8 baseline",
+      "09:58Z v1.9 cache memory reduced for static assets"
+    ],
+    "history": [
+      "INC-117 last month: Cache misses caused an earlier slowdown."
+    ]
+  }
+}

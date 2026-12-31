@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-31
+
+- [NEW] Check local RCAEval telemetry files offline without model calls.
+- [UPDATE] Load synthetic incidents from JSON and limit queries to available sources.
+
 ## 2026-12-26
 
 - [NEW] Review competing explanations, request follow-up evidence and record verdicts in RCA reports.

@@ -112,8 +112,14 @@ def test_dynamic_planner(monkeypatch, forged):
         )
 
     async def assess(
-        client, provider, budget, incident, rows, finding, reviews, remaining
+        client, provider, budget, incident, rows, finding, reviews, remaining, available
     ):
+        assert set(available) == {
+            Source.logs,
+            Source.metrics,
+            Source.deployments,
+            Source.history,
+        }
         return agent.offline_review(finding, rows, "Disk full")
 
     monkeypatch.setattr(agent, "verify", assess)

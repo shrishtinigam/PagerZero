@@ -4,5 +4,4 @@ langgraph>=1,<2
 openai>=2,<3
 uvicorn>=0.34,<1
 httpx>=0.28,<1
-pytest>=8,<10
 python-dotenv>=1,<2

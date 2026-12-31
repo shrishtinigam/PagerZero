@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PAGERZERO_MODE: offline
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ruff lint and format
+        run: |
+          python -m pip install "$(grep '^ruff==' requirements-dev.txt)"
+          python -m ruff check .
+          python -m ruff format --check .
+      - name: Pytest in Docker
+        run: |
+          docker build --target test -t pagerzero-test .
+          docker run --rm --network none pagerzero-test
+      - name: Build production image
+        run: docker build -t pagerzero .
+      - name: Docker smoke test (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=http://127.0.0.1:8000
+          start_api() {
+            docker run -d --name api -p 127.0.0.1:8000:8000 \
+              -v reports:/data -e PAGERZERO_MODE pagerzero
+            curl -fsS --retry 10 --retry-delay 2 --retry-all-errors \
+              --max-time 5 "$url/openapi.json" -o /dev/null
+          }
+          start_api
+          status=$(curl -sS --max-time 40 -o report.json -w '%{http_code}' \
+            --json '{"service":"auth","description":"Users cannot sign in"}' "$url/incidents")
+          test "$status" = 201
+          jq -e '
+            .mode == "offline" and .stop == "completed" and .service == "auth"
+            and (.finding.probable_root_cause | contains("Signing key"))
+            and (.finding.references | length >= 2)
+            and ((.finding.references - [.evidence[].ref]) | length == 0)
+          ' report.json
+          id=$(jq -er .id report.json)
+          docker rm -f api
+          start_api
+          curl -fsS --max-time 10 "$url/incidents/$id" -o stored.json
+          jq -e --slurp '.[0] == .[1]' report.json stored.json
+      - name: Show API logs on failure
+        if: failure()
+        run: docker logs api || true

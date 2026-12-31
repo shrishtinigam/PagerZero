@@ -2,38 +2,20 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .providers import Mode
-from .sandbox import Evidence, Query, Source, samples
+from .telemetry import Evidence, Query, Source
 
 Text = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"\S")]
 
 
 class Incident(BaseModel):
-    """Describe an alert for one synthetic service."""
+    """Describe an alert for a service."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    service: str
+    service: str = Field(pattern=r"^[^/\s]+$")
     description: Text
-
-    @field_validator("service")
-    @classmethod
-    def known_service(cls, value: str) -> str:
-        """Validate the sandbox service name.
-
-        Args:
-            value: Requested service identifier.
-
-        Returns:
-            The identifier of a known fixture.
-
-        Raises:
-            ValueError: If the service has no fixture.
-        """
-        if value not in samples:
-            raise ValueError(f"Choose one of {list(samples)}")
-        return value
 
 
 class Finding(BaseModel):

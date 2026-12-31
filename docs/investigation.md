@@ -46,5 +46,5 @@ Commit `7feee35` restricted references to observed IDs and tightened candidate v
 ## Reproduce
 
 - Run `python benchmark.py` in offline mode. For live runs set the provider in the ignored `.env` and use `python benchmark.py --pause 34`. Allow for model variability, cost and quota.
-- For the baseline, export commit `b3cef0d` to a separate directory. Copy the current `benchmark.py`, `evaluate.py` and `pagerzero/sandbox.py` into that directory to use the same fixtures and scorer. Keep the original agent, models and planner.
+- For the baseline, export commit `b3cef0d` to a separate directory. Copy commit `611523e` versions of `benchmark.py`, `evaluate.py` and `pagerzero/sandbox.py` into that directory to use the same fixtures and scorer. Keep the original agent, models and planner.
 - The three added fixtures cover an unrelated release (proxy), conflicting evidence (export) and missing signals (search). They are synthetic regression cases.

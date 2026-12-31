@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .agent import investigate
 from .models import Incident, Report
+from .sandbox import samples
 
 app = FastAPI(title="PagerZero")
 
@@ -54,7 +55,9 @@ async def create(incident: Incident) -> Report:
     Returns:
         The saved report, including its retrieval ID.
     """
-    report = await investigate(incident)
+    if incident.service not in samples:
+        raise HTTPException(422, f"Choose one of {list(samples)}")
+    report = await investigate(incident, telemetry=samples[incident.service])
     return await run_in_threadpool(database, report.id, report)
 
 

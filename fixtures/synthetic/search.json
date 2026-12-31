@@ -1,0 +1,22 @@
+{
+  "service": "search",
+  "description": "Intermittent search slowness",
+  "records": {
+    "logs": [
+      "09:54Z INFO ready",
+      "10:01Z INFO probe ok",
+      "10:02Z one client request cancelled"
+    ],
+    "metrics": [
+      "09:50/10:00/10:05Z requests_s=501,510,498",
+      "09:50/10:00/10:05Z cpu_pct=22,24,21"
+    ],
+    "deployments": [
+      "Yesterday v1.8 baseline",
+      "09:58Z v1.9 version metadata unavailable"
+    ],
+    "history": [
+      "INC-117 last month: No prior investigation available."
+    ]
+  }
+}

@@ -45,3 +45,5 @@ python -m uvicorn pagerzero.api:app --reload
 | `groq` | `qwen/qwen3.8-27b` | `GROQ_API_KEY` |
 
 [Setup & Docker](docs/setup.md) · [Nine synthetic fixtures](evaluate.py) · [Tests](tests/) · [Changelog](changelog.md) · [Investigation benchmark](docs/investigation.md)
+
+[Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md)

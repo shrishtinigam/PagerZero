@@ -1,5 +1,10 @@
-*
+**
 !requirements.txt
-!pagerzero
+!requirements-dev.txt
 !pagerzero/*.py
-**/__pycache__
+!fixtures/synthetic/*.json
+!tests/*.py
+!benchmark.py
+!evaluate.py
+!evaluation/rcaeval.py
+!evaluation/synthetic/ground_truth.json
