@@ -7,7 +7,7 @@ Investigate a synthetic service alert through a REST API. The default offline pl
 Use Python 3.12 in an activated virtual environment.
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python -m pytest -q
 python evaluate.py  # uses .env if present
 python -m uvicorn pagerzero.api:app --env-file .env
@@ -83,3 +83,15 @@ python -m pytest -q
 ```
 
 These checks run locally without provider credentials.
+
+## Docker CI
+
+Pull requests to main and pushes to main run Ruff on Ubuntu and Pytest in the test image.
+The offline smoke test creates a report over HTTP, replaces the production container
+and retrieves the same report from a shared SQLite volume. No provider secrets are required.
+
+```sh
+docker build --target test -t pagerzero-test .
+docker run --rm --network none pagerzero-test
+docker build -t pagerzero .
+```
