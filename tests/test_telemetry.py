@@ -73,3 +73,15 @@ def test_invalid_csv(tmp_path, body):
     (tmp_path / "metrics.csv").write_text(body)
     with pytest.raises(ValueError):
         inspect_case(tmp_path, "case-001")
+
+
+def test_planner_lists_only_supplied_sources_inline():
+    prompt, _ = _decision_format([], 3, available=samples["auth"].sources)
+    assert (
+        "Choose a relevant unqueried source (logs, metrics, deployments, history)."
+        in prompt
+    )
+    prompt, _ = _decision_format([], 3, available=(Source.metrics, Source.traces))
+    assert "Choose a relevant unqueried source (metrics, traces)." in prompt
+    prompt, _ = _decision_format([], 0)
+    assert "Choose a relevant unqueried source" not in prompt
