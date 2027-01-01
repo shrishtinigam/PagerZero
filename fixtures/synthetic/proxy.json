@@ -1,22 +1,86 @@
 {
   "service": "proxy",
   "description": "Upstream requests failing",
-  "records": {
-    "logs": [
-      "09:54Z INFO ready",
-      "10:01Z INFO probe ok",
-      "10:02Z upstream TLS: certificate expired; peer cert past notAfter"
-    ],
-    "metrics": [
-      "09:50/10:00/10:05Z requests_s=501,510,498",
-      "09:50/10:00/10:05Z handshake_errors_s=0,1,190"
-    ],
-    "deployments": [
-      "Yesterday v1.8 baseline",
-      "09:58Z v1.9 cache memory reduced for static assets"
-    ],
-    "history": [
-      "INC-117 last month: Cache misses caused an earlier slowdown."
-    ]
-  }
+  "alert_time": "2026-12-26T10:02:00Z",
+  "telemetry": [
+    {
+      "source": "logs",
+      "default_service": "proxy",
+      "data": [
+        {
+          "timestamp": "2026-12-26T09:54:00Z",
+          "message": "INFO ready",
+          "level": "INFO"
+        },
+        {
+          "timestamp": "2026-12-26T10:01:00Z",
+          "message": "INFO probe ok",
+          "level": "INFO"
+        },
+        {
+          "timestamp": "2026-12-26T10:02:00Z",
+          "message": "upstream TLS: certificate expired; peer cert past notAfter",
+          "level": ""
+        }
+      ]
+    },
+    {
+      "source": "metrics",
+      "default_service": "proxy",
+      "data": [
+        {
+          "timestamp": "2026-12-26T09:50:00Z",
+          "name": "requests_s",
+          "value": 501
+        },
+        {
+          "timestamp": "2026-12-26T10:00:00Z",
+          "name": "requests_s",
+          "value": 510
+        },
+        {
+          "timestamp": "2026-12-26T10:05:00Z",
+          "name": "requests_s",
+          "value": 498
+        },
+        {
+          "timestamp": "2026-12-26T09:50:00Z",
+          "name": "handshake_errors_s",
+          "value": 0
+        },
+        {
+          "timestamp": "2026-12-26T10:00:00Z",
+          "name": "handshake_errors_s",
+          "value": 1
+        },
+        {
+          "timestamp": "2026-12-26T10:05:00Z",
+          "name": "handshake_errors_s",
+          "value": 190
+        }
+      ]
+    },
+    {
+      "source": "deployments",
+      "default_service": "proxy",
+      "data": [
+        {
+          "message": "Yesterday v1.8 baseline"
+        },
+        {
+          "message": "09:58Z v1.9 cache memory reduced for static assets",
+          "timestamp": "2026-12-26T09:58:00Z"
+        }
+      ]
+    },
+    {
+      "source": "history",
+      "default_service": "proxy",
+      "data": [
+        {
+          "message": "INC-117 last month: Cache misses caused an earlier slowdown."
+        }
+      ]
+    }
+  ]
 }

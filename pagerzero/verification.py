@@ -3,7 +3,7 @@
 from openai import AsyncOpenAI
 
 from .inference import Budget, complete
-from .models import Assessment, Finding, Hypothesis, Incident, Review
+from .models import Assessment, Finding, Incident, Review
 from .providers import Provider
 from .telemetry import Evidence, Source
 
@@ -26,37 +26,6 @@ def valid_refs(refs: list[str], rows: list[Evidence], positive: bool) -> bool:
     observed = {r.ref for r in rows}
     return set(refs) <= observed and (
         not positive or len({r.split("/")[1] for r in refs}) >= 2
-    )
-
-
-def offline_review(finding: Finding, rows: list[Evidence], hypothesis: str) -> Review:
-    """Distinguish offline rule matches from uncorroborated signatures."""
-    cause = finding.probable_root_cause
-    logs = [r for r in rows if "/logs/" in r.ref]
-    primary = Hypothesis(
-        id="primary",
-        claim=cause or hypothesis,
-        status="supported" if cause else "weakened",
-        supporting=finding.references,
-        contradicting=[],
-        questions=[] if cause else ["Which observation confirms the cause?"],
-    )
-    alternative = Hypothesis(
-        id="alternative",
-        claim=finding.alternatives[0],
-        status="proposed",
-        supporting=[],
-        contradicting=[],
-        questions=["What independent signal supports this alternative?"],
-    )
-    return Review(
-        symptom=logs[-1].text if logs else hypothesis,
-        candidates=[primary, alternative],
-        verdict="accept" if cause else "inconclusive",
-        feedback="Log signature and metric threshold agree."
-        if cause
-        else "No corroborated rule match.",
-        recommended=[],
     )
 
 

@@ -1,0 +1,46 @@
+[
+  {
+    "files": [
+      "simple_metrics.csv",
+      "metrics.csv"
+    ],
+    "mapping": {
+      "source": "metrics",
+      "wide_separator": "_",
+      "fields": {
+        "timestamp": "time"
+      }
+    }
+  },
+  {
+    "files": [
+      "logs.csv"
+    ],
+    "mapping": {
+      "source": "logs",
+      "fields": {
+        "service": "container_name"
+      },
+      "timestamp_unit": "ns"
+    }
+  },
+  {
+    "files": [
+      "traces.csv"
+    ],
+    "mapping": {
+      "source": "traces",
+      "timestamp_unit": "us",
+      "duration_unit": "us",
+      "fields": {
+        "timestamp": "startTime",
+        "trace_id": "traceID",
+        "span_id": "spanID",
+        "parent_id": "parentSpanID",
+        "operation": "operationName",
+        "duration_ms": "duration",
+        "service": "serviceName"
+      }
+    }
+  }
+]

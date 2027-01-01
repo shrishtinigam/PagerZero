@@ -5,20 +5,35 @@ import asyncio
 import pytest
 
 from pagerzero import agent
+from pagerzero.analysis import AnalysisQuery
+from pagerzero.dataset import investigate_submission
 from pagerzero.inference import Budget, Exhausted
-from pagerzero.models import Decision, Finding, Hypothesis, Incident, Report, Review
-from pagerzero.sandbox import Query, Source
+from pagerzero.models import Decision, Finding, Hypothesis, Report, Review
+from pagerzero.sandbox import samples
+from pagerzero.telemetry import Source
 
-alert = Incident(service="auth", description="Rejected requests")
+alert = samples["auth"]
 logs = "auth/logs/3"
-metric = "auth/metrics/2"
+metric = "auth/metrics/series-4-auth-invalid_tokens_pct"
 change = "auth/deployments/2"
 
 
 def query(source, contains=""):
     return Decision(
         hypothesis="Check " + source,
-        query=Query(source=source, contains=contains),
+        query=AnalysisQuery(
+            tool={
+                "logs": "search_logs",
+                "metrics": "rank_anomalies",
+                "deployments": "get_deployments",
+                "history": "search_historical_incidents",
+            }[source],
+            term=contains,
+            service="",
+            level="",
+            offset=0,
+            window="all",
+        ),
         finding=None,
     )
 
@@ -81,7 +96,7 @@ def scripted(monkeypatch, decisions, verdicts, **limits):
 
     monkeypatch.setattr(agent, "online", plan)
     monkeypatch.setattr(agent, "verify", verify)
-    return asyncio.run(agent.investigate(alert, **limits))
+    return asyncio.run(investigate_submission(alert, **limits))
 
 
 first = [query("logs"), query("metrics"), propose(logs, metric)]
@@ -155,7 +170,7 @@ def test_empty_queries_stall(monkeypatch):
 def test_no_request_without_budget(monkeypatch, limits, reason):
     monkeypatch.setenv("PAGERZERO_MODE", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "mock")
-    report = asyncio.run(agent.investigate(alert, **limits))
+    report = asyncio.run(investigate_submission(alert, **limits))
     assert report.stop == "limit" and report.termination_reason == reason
     assert report.llm_calls == 0
 
@@ -169,11 +184,12 @@ def test_repair_cannot_exceed_budget():
 
 def test_pre_review_report_still_loads(monkeypatch):
     monkeypatch.setenv("PAGERZERO_MODE", "offline")
-    data = asyncio.run(agent.investigate(alert)).model_dump(
+    data = asyncio.run(investigate_submission(alert)).model_dump(
         exclude={"reviews", "termination_reason", "llm_calls"}
     )
     for call in data["calls"]:
         del call["rationale"]
+        call["query"] = {"source": "logs", "contains": ""}
     restored = Report.model_validate(data)
     assert not restored.reviews and restored.calls[0].rationale == ""
 
@@ -201,7 +217,7 @@ def test_real_sdk_review_budget(monkeypatch, mode, max_calls):
                 "auth/logs/2",
                 logs,
                 metric,
-                "auth/metrics/1",
+                "auth/metrics/series-1-auth-requests_s",
             }
             assert fields["supporting"]["items"] == fields["contradicting"]["items"]
         return httpx.Response(
@@ -231,7 +247,7 @@ def test_real_sdk_review_budget(monkeypatch, mode, max_calls):
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    result = asyncio.run(agent.investigate(alert, llm_limit=max_calls))
+    result = asyncio.run(investigate_submission(alert, llm_limit=max_calls))
     assert requests == ["decision", "decision", "decision", "review"][:max_calls]
     assert result.llm_calls == max_calls and result.tokens == 50 * max_calls
     if max_calls == 3:

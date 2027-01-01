@@ -1,5 +1,6 @@
 """Read-only analysis tools for a single indexed incident."""
 
+import json
 import math
 import sqlite3
 from collections.abc import Iterable
@@ -9,9 +10,11 @@ from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, NamedTuple, Self
+from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .ingestion import Mapping, Row, normalize
 from .telemetry import Evidence, Source
 
 
@@ -48,8 +51,22 @@ class Tool(StrEnum):
     analyze_latency = "analyze_latency"
     get_trace_details = "get_trace_details"
 
+    list_metrics = "list_metrics"
+    get_deployments = "get_deployments"
+    search_historical_incidents = "search_historical_incidents"
+    inspect_record = "inspect_record"
+    filter_attributes = "filter_attributes"
+
     @property
-    def source(self) -> Source:
+    def source(self) -> Source | None:
+        if self in (Tool.inspect_record, Tool.filter_attributes):
+            return None
+        if self == Tool.get_deployments:
+            return Source.deployments
+        if self == Tool.search_historical_incidents:
+            return Source.history
+        if self == Tool.list_metrics:
+            return Source.metrics
         if self in (Tool.rank_anomalies, Tool.compare_metrics):
             return Source.metrics
         if self in (Tool.analyze_latency, Tool.get_trace_details):
@@ -67,6 +84,21 @@ class AnalysisQuery(BaseModel):
     level: str = Field(max_length=32)
     window: Literal["all", "before", "after"]
     offset: int = Field(ge=0, le=2**31 - 1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def fill_unused(cls, data):
+        """Expand compact tool-specific model replies into a uniform call record."""
+        if isinstance(data, dict):
+            return {
+                "level": "",
+                "window": "all",
+                "term": "",
+                "service": "",
+                "offset": 0,
+                **data,
+            }
+        return data
 
     @model_validator(mode="after")
     def check_filters(self) -> Self:
@@ -87,11 +119,26 @@ class AnalysisQuery(BaseModel):
             raise ValueError("Use a trace ID without a service filter")
         if self.tool == Tool.summarize_errors and self.term:
             raise ValueError("Use search_logs for message filters")
+        if self.tool.source is None:
+            signal, sep, key = self.term.partition("/")
+            Source(signal)
+            if not sep or not key:
+                raise ValueError("Specify source/key")
+            if self.tool == Tool.inspect_record and (
+                not key.isdecimal() or self.service
+            ):
+                raise ValueError("Expected source/row_number")
+            if self.tool == Tool.filter_attributes and "=" not in key:
+                raise ValueError("Expected source/field=value")
         return self
 
     @property
     def source(self) -> Source:
-        return self.tool.source
+        return self.tool.source or Source(self.term.partition("/")[0])
+
+
+def _time(t: float | None) -> str:
+    return "time unknown" if t is None else f"{t:.6f}"
 
 
 def _percentile(values: list[float], fraction: float) -> float:
@@ -104,13 +151,20 @@ class TelemetryIndex:
     def __init__(
         self,
         service: str,
-        split: float,
+        split: float | None = None,
+        streams: Iterable[tuple[Mapping, Iterable[Row]]] = (),
+        start: float | None = None,
+        end: float | None = None,
         *,
         metrics: Iterable[Metric] = (),
         logs: Iterable[Log] = (),
         spans: Iterable[Span] = (),
     ) -> None:
-        if not service or "/" in service or not math.isfinite(split):
+        if (
+            not service
+            or "/" in service
+            or (split is not None and not math.isfinite(split))
+        ):
             raise ValueError("Invalid incident identifier or time")
         self.service = service
         self.split = split
@@ -119,33 +173,113 @@ class TelemetryIndex:
         try:
             with closing(sqlite3.connect(self.path)) as db:
                 db.executescript("""
-                CREATE TABLE metrics(ts REAL NOT NULL, service TEXT NOT NULL, name TEXT, value REAL NOT NULL);
-                CREATE TABLE logs(ts REAL NOT NULL, service TEXT NOT NULL, level TEXT, message TEXT);
-                CREATE TABLE spans(ts REAL NOT NULL, service TEXT NOT NULL, trace TEXT, span TEXT, parent TEXT, operation TEXT, ms REAL NOT NULL CHECK(ms>=0));
+                CREATE TABLE originals(source TEXT,id INTEGER,service TEXT,ts REAL,record TEXT,PRIMARY KEY(source,id));
+                CREATE TABLE fields(source TEXT,name TEXT,PRIMARY KEY(source,name));
+                CREATE TABLE metrics(raw_id INTEGER,ts REAL,service TEXT,name TEXT,value REAL,unit TEXT,kind TEXT);
+                CREATE TABLE logs(id INTEGER PRIMARY KEY,ts REAL,service TEXT,level TEXT,message TEXT);
+                CREATE TABLE spans(id INTEGER PRIMARY KEY,ts REAL,service TEXT,trace TEXT,span TEXT,parent TEXT,operation TEXT,ms REAL);
+                CREATE TABLE events(source TEXT,id INTEGER,ts REAL,service TEXT,message TEXT);
                 """)
-                db.executemany("INSERT INTO metrics VALUES (?,?,?,?)", metrics)
-                db.executemany("INSERT INTO logs VALUES (?,?,?,?)", logs)
-                db.executemany("INSERT INTO spans VALUES (?,?,?,?,?,?,?)", spans)
+                counts = {}
+                for mapping, rows in streams:
+                    src = mapping.source
+                    counts[src] = normalize(db, mapping, rows, counts.get(src, 0))
+                for src, items in (
+                    (Source.metrics, metrics),
+                    (Source.logs, logs),
+                    (Source.traces, spans),
+                ):
+                    counts[src] = normalize(
+                        db,
+                        Mapping(source=src),
+                        (item._asdict() for item in items),
+                        counts.get(src, 0),
+                    )
+                db.execute("CREATE TABLE bounds(lo REAL,hi REAL)")
+                db.execute("INSERT INTO bounds VALUES (?,?)", (start, end))
+                db.execute("""CREATE VIEW raw AS SELECT originals.* FROM originals,bounds WHERE
+                    (lo IS NULL OR ts>=lo) AND (hi IS NULL OR ts<hi)""")
+                if start is not None or end is not None:
+                    for table in ("metrics", "logs", "spans", "events"):
+                        db.execute(
+                            f"DELETE FROM {table} WHERE ts IS NULL OR ts < ? OR ts >= ?",
+                            (
+                                start if start is not None else -math.inf,
+                                end if end is not None else math.inf,
+                            ),
+                        )
+                    counts = dict(
+                        db.execute("SELECT source,count(*) FROM raw GROUP BY source")
+                    )
                 db.executescript("""
                 CREATE INDEX metric_key ON metrics(service,name,ts);
                 CREATE INDEX log_time ON logs(service,ts);
                 CREATE INDEX trace_time ON spans(trace,ts);
                 CREATE INDEX span_service ON spans(service,ts);
                 """)
-                self.sources = tuple(
-                    source
-                    for source, table in [
-                        (Source.metrics, "metrics"),
-                        (Source.logs, "logs"),
-                        (Source.traces, "spans"),
-                    ]
-                    if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
-                )
+                self.sources = tuple(src for src in Source if counts.get(src))
                 if not self.sources:
                     raise ValueError("No telemetry")
+                self.tools = self._capabilities(db)
+        except (TypeError, OverflowError) as exc:
+            self.close()
+            raise ValueError("Invalid record type or number") from exc
         except Exception:
             self.close()
             raise
+
+    def _capabilities(self, db: sqlite3.Connection) -> tuple[Tool, ...]:
+        """Expose operations only when their required columns have values."""
+        tools = [Tool.inspect_record, Tool.filter_attributes]
+        if Source.logs in self.sources:
+            tools.append(Tool.search_logs)
+            if db.execute("SELECT 1 FROM logs WHERE level!='' LIMIT 1").fetchone():
+                tools.append(Tool.summarize_errors)
+            if db.execute("SELECT 1 FROM logs WHERE ts IS NOT NULL LIMIT 1").fetchone():
+                tools.append(Tool.get_surrounding_logs)
+        if db.execute("SELECT 1 FROM metrics LIMIT 1").fetchone():
+            tools.append(Tool.list_metrics)
+            if (
+                self.split is not None
+                and db.execute(
+                    """SELECT 1 FROM metrics WHERE kind='gauge'
+                    GROUP BY service,name,unit HAVING min(ts)<? AND max(ts)>=? LIMIT 1""",
+                    (self.split, self.split),
+                ).fetchone()
+            ):
+                tools.extend([Tool.rank_anomalies, Tool.compare_metrics])
+        if db.execute("SELECT 1 FROM spans WHERE ms IS NOT NULL LIMIT 1").fetchone():
+            tools.append(Tool.analyze_latency)
+        if db.execute("SELECT 1 FROM spans WHERE trace!='' LIMIT 1").fetchone():
+            tools.append(Tool.get_trace_details)
+        for tool in (Tool.get_deployments, Tool.search_historical_incidents):
+            if tool.source in self.sources:
+                tools.append(tool)
+        return tuple(tools)
+
+    def discover_telemetry(self, offset: int = 0) -> dict:
+        """Return bounded metadata rather than example records."""
+        with closing(self._connect()) as db:
+            fields = db.execute(
+                "SELECT source,name FROM fields ORDER BY source,name LIMIT 50 OFFSET ?",
+                (offset,),
+            )
+            return {
+                "services": self.list_services(offset),
+                "split": self.split,
+                "fields": [f"{s}/{k}" for s, k in fields],
+            }
+
+    def raw_record(self, source: Source, record_id: int) -> Row:
+        """Return the complete original object, independent of model page limits."""
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT record FROM originals WHERE source=? AND id=?",
+                (source, record_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError(record_id)
+            return json.loads(row[0])
 
     def __enter__(self) -> Self:
         return self
@@ -166,15 +300,19 @@ class TelemetryIndex:
             return [
                 r[0]
                 for r in db.execute(
-                    """SELECT service FROM metrics UNION SELECT service FROM logs
-                UNION SELECT service FROM spans ORDER BY service LIMIT 50 OFFSET ?""",
+                    """SELECT service FROM metrics WHERE service!='' UNION SELECT service FROM raw WHERE service!=''
+                ORDER BY service LIMIT 50 OFFSET ?""",
                     (offset,),
                 )
             ]
 
     def search(self, query: AnalysisQuery) -> list[Evidence]:
         """Return at most five observations with stable incident-local citations."""
-        if query.source not in self.sources:
+        if (
+            query.source not in self.sources
+            or query.tool not in self.tools
+            or (self.split is None and query.window != "all")
+        ):
             return []
         with closing(self._connect()) as db:
             rows = getattr(self, query.tool.value)(db, query)
@@ -185,6 +323,74 @@ class TelemetryIndex:
                 )
                 for key, text in rows
             ]
+
+    def inspect_record(
+        self, db: sqlite3.Connection, q: AnalysisQuery
+    ) -> list[tuple[str, str]]:
+        """Page through an original record without losing long messages."""
+        key = q.term.partition("/")[2]
+        row = db.execute(
+            "SELECT record FROM raw WHERE source=? AND id=?", (q.source, key)
+        ).fetchone()
+        if not row:
+            return []
+        return [
+            (f"raw-{key}-{i}", row[0][400 * i : 400 * (i + 1)])
+            for i in range(q.offset, q.offset + 5)
+            if 400 * i < len(row[0])
+        ]
+
+    def filter_attributes(
+        self, db: sqlite3.Connection, q: AnalysisQuery
+    ) -> list[tuple[str, str]]:
+        """Match an exact top-level or attributes key and scalar value."""
+        key, _, value = q.term.partition("/")[2].partition("=")
+        rows = db.execute(
+            """SELECT id FROM raw WHERE source=:source AND (:svc='' OR service=:svc)
+            AND (EXISTS(SELECT 1 FROM json_each(record) WHERE key=:key AND CAST(value AS TEXT)=:value)
+            OR EXISTS(SELECT 1 FROM json_each(record,'$.attributes') WHERE key=:key AND CAST(value AS TEXT)=:value))
+            ORDER BY id LIMIT 5 OFFSET :offset""",
+            {
+                "source": q.source,
+                "svc": q.service,
+                "key": key,
+                "value": value,
+                "offset": q.offset,
+            },
+        )
+        return [
+            (f"attr-{i}-{quote(key, safe='')}", f"raw_id={i} {key}={value}")
+            for (i,) in rows
+        ]
+
+    def list_metrics(
+        self, db: sqlite3.Connection, q: AnalysisQuery
+    ) -> list[tuple[str, str]]:
+        rows = db.execute(
+            """SELECT service,name,unit,kind,min(raw_id),count(*) FROM metrics
+            WHERE (?='' OR service=?) AND (?='' OR name=?) GROUP BY service,name,unit,kind
+            ORDER BY service,name,unit,kind LIMIT 5 OFFSET ?""",
+            (q.service, q.service, q.term, q.term, q.offset),
+        )
+        return [
+            (
+                f"metric-{i}-{quote(s, safe='')}-{quote(name, safe='')}",
+                f"{s} {name} {u} {k} samples={n} raw_id={i}",
+            )
+            for s, name, u, k, i, n in rows
+        ]
+
+    def get_deployments(
+        self, db: sqlite3.Connection, q: AnalysisQuery
+    ) -> list[tuple[str, str]]:
+        rows = db.execute(
+            """SELECT id,ts,service,message FROM events WHERE source=? AND (?='' OR service=?)
+            AND instr(lower(message),lower(?))>0 ORDER BY id LIMIT 5 OFFSET ?""",
+            (q.source, q.service, q.service, q.term, q.offset),
+        )
+        return [(str(i), f"{_time(t)} {s} {message}") for i, t, s, message in rows]
+
+    search_historical_incidents = get_deployments
 
     def compare_metrics(
         self, db: sqlite3.Connection, q: AnalysisQuery
@@ -205,12 +411,12 @@ class TelemetryIndex:
         rows = db.execute(
             f"""
             WITH stats AS (
-                SELECT service,name,min(rowid) AS id,
+                SELECT service,name,unit,min(raw_id) AS id,
                 avg(value) FILTER(WHERE ts<:split) AS pre,
                 avg(value) FILTER(WHERE ts>=:split) AS post,
                 count(*) FILTER(WHERE ts<:split) AS n, count(*) AS total
-                FROM metrics WHERE (:svc='' OR service=:svc) AND (:name='' OR name=:name)
-                GROUP BY service,name)
+                FROM metrics WHERE kind='gauge' AND ts IS NOT NULL AND (:svc='' OR service=:svc) AND (:name='' OR name=:name)
+                GROUP BY service,name,unit)
             SELECT *,coalesce(abs(post-pre)/max(abs(pre),abs(post)),0) AS shift
             FROM stats WHERE pre IS NOT NULL AND post IS NOT NULL
             ORDER BY {order} service,name LIMIT 5 OFFSET :offset
@@ -219,17 +425,19 @@ class TelemetryIndex:
         )
         return [
             (
-                f"series-{i}",
-                f"{s} {name} mean before={pre:.6g} n={n} after={post:.6g} n={total - n} shift={shift:.4g}",
+                f"series-{i}-{quote(s, safe='')}-{quote(name, safe='')}",
+                f"{s} {name} {unit} raw_id={i} split={self.split} mean before={pre:.6g} n={n} after={post:.6g} n={total - n} shift={shift:.4g}",
             )
-            for s, name, i, pre, post, n, total, shift in rows
+            for s, name, unit, i, pre, post, n, total, shift in rows
         ]
 
     def _window(self, q: AnalysisQuery) -> str:
         return {"before": "ts<:split", "after": "ts>=:split", "all": "1"}[q.window]
 
     def _logs(self, rows: Iterable[tuple]) -> list[tuple[str, str]]:
-        return [(str(i), f"{t:.6f} {s} {level} {msg}") for i, t, s, level, msg in rows]
+        return [
+            (str(i), f"{_time(t)} {s} {level} {msg}") for i, t, s, level, msg in rows
+        ]
 
     def search_logs(
         self, db: sqlite3.Connection, q: AnalysisQuery
@@ -237,7 +445,7 @@ class TelemetryIndex:
         """Match literal substrings and optional service, level and time filters."""
         return self._logs(
             db.execute(
-                f"""SELECT rowid,* FROM logs WHERE {self._window(q)}
+                f"""SELECT * FROM logs WHERE {self._window(q)}
             AND (:svc='' OR service=:svc) AND (:level='' OR level=:level COLLATE NOCASE)
             AND instr(lower(message),lower(:term))>0 ORDER BY ts,rowid LIMIT 5 OFFSET :offset""",
                 {
@@ -255,16 +463,16 @@ class TelemetryIndex:
     ) -> list[tuple[str, str]]:
         """Show the anchor and up to two neighbors per side in the same service."""
         anchor = db.execute(
-            "SELECT rowid,* FROM logs WHERE rowid=? AND (?='' OR service=?)",
+            "SELECT * FROM logs WHERE rowid=? AND (?='' OR service=?)",
             (q.term, q.service, q.service),
         ).fetchone()
-        if not anchor:
+        if not anchor or anchor[1] is None:
             return []
         i, t, s, *_ = anchor
 
         def neighbors(op: str, order: str) -> list[tuple]:
             return db.execute(
-                f"""SELECT rowid,* FROM logs WHERE service=? AND (ts,rowid){op}(?,?)
+                f"""SELECT * FROM logs WHERE service=? AND (ts,rowid){op}(?,?)
                 ORDER BY ts {order},rowid {order} LIMIT 2""",
                 (s, t, i),
             ).fetchall()
@@ -295,7 +503,7 @@ class TelemetryIndex:
         """Compute nearest-rank p50/p95 for each service and time window."""
         rows = db.execute(
             f"""SELECT service,ts>=:split AS post,ms,rowid,trace FROM spans
-            WHERE {self._window(q)} AND (:svc='' OR service=:svc) AND (:op='' OR operation=:op)
+            WHERE ms IS NOT NULL AND {self._window(q)} AND (:svc='' OR service=:svc) AND (:op='' OR operation=:op)
             ORDER BY service,post,ms,rowid""",
             {"split": self.split, "svc": q.service, "op": q.term},
         )
@@ -306,7 +514,7 @@ class TelemetryIndex:
             values = []
             for _, _, ms, i, trace in group:
                 values.append(ms)
-            period = "after" if post else "before"
+            period = "all" if post is None else ("after" if post else "before")
             result.append(
                 (
                     f"latency-{period}-{i}-{'op' if q.term else 'all'}",
@@ -322,14 +530,14 @@ class TelemetryIndex:
     ) -> list[tuple[str, str]]:
         """Page through spans for one exact trace ID, including parent links."""
         rows = db.execute(
-            """SELECT rowid,* FROM spans WHERE trace=? AND trace!=''
+            """SELECT * FROM spans WHERE trace=? AND trace!=''
             ORDER BY ts,rowid LIMIT 5 OFFSET ?""",
             (q.term, q.offset),
         )
         return [
             (
                 str(i),
-                f"{t:.6f} {s} trace={trace} span={span} parent={parent} {op} ms={ms:.6g}",
+                f"{_time(t)} {s} trace={trace} span={span} parent={parent} {op} ms={ms if ms is not None else 'unknown'}",
             )
             for i, t, s, trace, span, parent, op, ms in rows
         ]

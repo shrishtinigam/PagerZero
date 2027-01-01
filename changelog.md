@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-01
+
+- [NEW] Submit mapped JSON, JSONL or CSV records and inspect original fields during investigation.
+- [BREAKING] Offline reports now return observations and a null diagnosis. New calls use typed tool arguments. Stored reports remain readable.
+
 ## 2026-12-31
 
 - [NEW] Compare metric shifts, inspect exact log matches and follow trace spans in indexed telemetry.

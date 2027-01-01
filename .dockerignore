@@ -8,3 +8,5 @@
 !evaluate.py
 !evaluation/rcaeval.py
 !evaluation/synthetic/ground_truth.json
+!evaluation/rcaeval.json
+!docs/telemetry.md

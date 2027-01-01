@@ -3,14 +3,14 @@
 import argparse
 import csv
 import json
-import math
 from collections.abc import Iterator
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from pagerzero.analysis import AnalysisQuery, Log, Metric, Span, TelemetryIndex, Tool
-from pagerzero.telemetry import Snapshot, Source
+from pagerzero.analysis import AnalysisQuery, TelemetryIndex, Tool
+from pagerzero.ingestion import Mapping, parse
+from pagerzero.telemetry import Preview, Source
 
 # Only open these telemetry files. Never enumerate case contents or read labels.
 FILES = {
@@ -27,7 +27,7 @@ class Prediction(BaseModel):
     ranks: list[str]
 
 
-def inspect_case(directory: Path, case_id: str) -> tuple[Snapshot, dict[Source, int]]:
+def inspect_case(directory: Path, case_id: str) -> tuple[Preview, dict[Source, int]]:
     """Stream one case, retaining only a single sample row per available source.
 
     Args:
@@ -49,7 +49,7 @@ def inspect_case(directory: Path, case_id: str) -> tuple[Snapshot, dict[Source, 
             counts[source] = count
     if not records:
         raise ValueError("No supported telemetry rows found")
-    return Snapshot(service=case_id, records=records), counts
+    return Preview(service=case_id, records=records), counts
 
 
 def _rows(path: Path, required: set[str]) -> Iterator[dict[str, str]]:
@@ -70,48 +70,25 @@ def _rows(path: Path, required: set[str]) -> Iterator[dict[str, str]]:
             yield row
 
 
-def _metrics(directory: Path) -> Iterator[Metric]:
-    path = directory / "simple_metrics.csv"
-    if not path.exists():
-        path = directory / "metrics.csv"
-    for row in _rows(path, {"time"}):
-        timestamp = float(row.pop("time"))
-        for column, raw in row.items():
-            service, sep, name = column.partition("_")
-            if sep and raw and math.isfinite(value := float(raw)):
-                yield Metric(timestamp, service, name, value)
-
-
-def _logs(directory: Path) -> Iterator[Log]:
-    for row in _rows(directory / "logs.csv", FILES[Source.logs][1]):
-        level = row.get("level") or ("error" if row.get("error") else "")
-        yield Log(
-            int(row["timestamp"]) / 1e9, row["container_name"], level, row["message"]
-        )
-
-
-def _spans(directory: Path) -> Iterator[Span]:
-    for row in _rows(directory / "traces.csv", FILES[Source.traces][1] | {"startTime"}):
-        yield Span(
-            int(row["startTime"]) / 1e6,
-            row["serviceName"],
-            row["traceID"],
-            row["spanID"],
-            row.get("parentSpanID", ""),
-            row.get("operationName", ""),
-            float(row["duration"]) / 1000,
-        )
-
-
 def index_case(directory: Path, case_id: str) -> TelemetryIndex:
-    """Normalize RE2-OB timestamps and durations for offline analysis."""
-    split = float((directory / "inject_time.txt").read_text(encoding="utf8"))
+    """Open a local case using field mappings only. Never inspect answer paths."""
+    config = json.loads(
+        Path(__file__).with_name("rcaeval.json").read_text(encoding="utf8")
+    )
+
+    def streams():
+        for spec in config:
+            path = next(
+                (directory / f for f in spec["files"] if (directory / f).is_file()),
+                None,
+            )
+            if path:
+                with path.open(encoding="utf-8-sig", newline="") as stream:
+                    yield Mapping.model_validate(spec["mapping"]), parse(stream, "csv")
+
+    split = directory / "inject_time.txt"
     return TelemetryIndex(
-        case_id,
-        split,
-        metrics=_metrics(directory),
-        logs=_logs(directory),
-        spans=_spans(directory),
+        case_id, float(split.read_text()) if split.exists() else None, streams()
     )
 
 

@@ -31,22 +31,9 @@ class Evidence(BaseModel):
     text: str
 
 
-class Snapshot(BaseModel):
-    """Represent a bounded set of observations with stable source-local row IDs."""
+class Preview(BaseModel):
+    """Display file samples for inspection only."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     service: str = Field(pattern=r"^[^/\s]+$")
     records: dict[Source, tuple[str, ...]] = Field(min_length=1)
-
-    @property
-    def sources(self) -> tuple[Source, ...]:
-        """Expose only sources containing observations."""
-        return tuple(source for source, rows in self.records.items() if rows)
-
-    def search(self, query: Query) -> list[Evidence]:
-        """Filter without renumbering the original records."""
-        return [
-            Evidence(ref=f"{self.service}/{query.source}/{i}", text=row)
-            for i, row in enumerate(self.records.get(query.source, ()), 1)
-            if query.contains.casefold() in row.casefold()
-        ]

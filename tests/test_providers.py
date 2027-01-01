@@ -6,10 +6,10 @@ import json
 import httpx
 import pytest
 
-from pagerzero.agent import investigate
-from pagerzero.models import Incident
+from pagerzero.dataset import investigate_submission as investigate
+from pagerzero.sandbox import samples
 
-alert = Incident(service="checkout", description="Timeout")
+alert = samples["checkout"]
 
 
 @pytest.fixture(params=["openai", "groq"])
@@ -141,7 +141,7 @@ def test_provider(provider, case, stop, monkeypatch):
 def test_final_turn_requires_finding():
     from pagerzero.planners import _decision_format
 
-    _, fmt = _decision_format([], 0)
+    _, fmt = _decision_format([], 0, ())
     props = fmt["properties"]
     assert props["query"] == {"type": "null"}
     assert props["finding"] == {"$ref": "#/$defs/Finding"}

@@ -13,8 +13,9 @@ USER root
 COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY tests ./tests
+COPY docs/telemetry.md ./docs/telemetry.md
 COPY benchmark.py evaluate.py ./
-COPY evaluation/rcaeval.py ./evaluation/
+COPY evaluation/rcaeval.py evaluation/rcaeval.json ./evaluation/
 COPY evaluation/synthetic/ground_truth.json ./evaluation/synthetic/
 USER 10001
 ENV PAGERZERO_MODE=offline

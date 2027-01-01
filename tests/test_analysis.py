@@ -9,7 +9,7 @@ from evaluation.rcaeval import index_case
 from pagerzero import planners
 from pagerzero.agent import investigate
 from pagerzero.analysis import AnalysisQuery, Log, Metric, Span, TelemetryIndex, Tool
-from pagerzero.models import AnalysisDecision, Finding, Incident, Report
+from pagerzero.models import Decision, Finding, Incident, Report
 
 
 def query(tool, **filters):
@@ -143,13 +143,19 @@ def test_planner_can_drill_down_without_repeating(monkeypatch):
     )
 
     async def fake(client, provider, budget, model, prompt, context, schema):
-        assert model == AnalysisDecision
+        assert model == Decision
         assert context["services"] == ["api"]
-        assert set(schema["$defs"]["Tool"]["enum"]) == {
-            "search_logs",
-            "summarize_errors",
-            "get_surrounding_logs",
-        }
+        allowed = set(schema["$defs"]["Tool"]["enum"])
+        if not context["observations"]:
+            assert allowed == {"search_logs"}
+        else:
+            assert allowed == {
+                "search_logs",
+                "summarize_errors",
+                "get_surrounding_logs",
+                "inspect_record",
+                "filter_attributes",
+            }
         q = next(actions)
         return model(
             hypothesis="Check logs",

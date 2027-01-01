@@ -1,5 +1,7 @@
 # Investigation benchmark
 
+Historical PR #4 results. The current offline planner only explores telemetry and abstains. Run the historical commit to reproduce rule-based scores.
+
 2026-12-26 · Baseline `b3cef0d` · Groq `qwen/qwen3.8-27b` · One pass per variant
 
 | Run | Keyword matches | Trigger or abstention | Premature / all | Errors | Tools / case | Mean latency | Tokens |

@@ -8,9 +8,8 @@ from statistics import mean
 
 from dotenv import load_dotenv
 
-from evaluate import cases, ground_truth, matches
-from pagerzero.agent import investigate
-from pagerzero.models import Finding, Incident
+from evaluate import cases, ground_truth, matches, run_case
+from pagerzero.models import Finding
 
 
 def supported(service: str, finding: Finding) -> bool:
@@ -34,7 +33,7 @@ async def run(pause: float) -> None:
     for service, (description, labels) in cases.items():
         if results:
             await asyncio.sleep(pause)
-        report = await investigate(Incident(service=service, description=description))
+        report = await run_case(service)
         finding = report.finding
         valid = report.stop in ("completed", "inconclusive")
         correct = valid and supported(service, finding)
@@ -46,6 +45,8 @@ async def run(pause: float) -> None:
             "trigger_match": correct,
             "premature": report.stop == "completed" and not correct,
             "tools": [call.query.source.value for call in report.calls],
+            "operations": [call.query.tool.value for call in report.calls],
+            "queries": [call.query.model_dump(mode="json") for call in report.calls],
             "tokens": report.tokens,
             "latency_ms": round(report.latency_ms),
             "reviews": [v.verdict for v in getattr(report, "reviews", [])],
@@ -54,8 +55,24 @@ async def run(pause: float) -> None:
             "refs": finding.references,
             "llm_calls": getattr(report, "llm_calls", None),
         }
+        if report.mode == "offline":
+            for key in ("match", "trigger_match", "premature"):
+                item.pop(key)
         results.append(item)
         print(json.dumps(item), flush=True)
+    if results[0]["mode"] == "offline":
+        print(
+            json.dumps(
+                {
+                    "mode": "offline",
+                    "n": len(results),
+                    "observations_only": True,
+                    "abstained": sum(r["stop"] == "inconclusive" for r in results),
+                    "total_tokens": sum(r["tokens"] for r in results),
+                }
+            )
+        )
+        return
     print(
         json.dumps(
             dict(

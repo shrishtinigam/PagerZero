@@ -17,10 +17,9 @@ from openai import (
     RateLimitError,
 )
 
-from .analysis import AnalysisQuery, TelemetryIndex
+from .analysis import TelemetryIndex
 from .inference import Budget, Exhausted
 from .models import (
-    AnalysisDecision,
     Assessment,
     Call,
     Decision,
@@ -28,10 +27,10 @@ from .models import (
     Incident,
     Report,
 )
-from .planners import offline, offline_analysis, online
+from .planners import offline, online
 from .providers import PROVIDERS
-from .telemetry import Evidence, Snapshot
-from .verification import check_review, offline_review, valid_refs, verify
+from .telemetry import Evidence
+from .verification import check_review, valid_refs, verify
 
 
 class State(TypedDict):
@@ -40,7 +39,7 @@ class State(TypedDict):
     rows: list[Evidence]
     calls: list[Call]
     hypotheses: list[str]
-    decision: Decision | AnalysisDecision | None
+    decision: Decision | None
     reviews: list[Assessment]
     feedback: str
     stalls: int
@@ -51,7 +50,7 @@ class State(TypedDict):
 async def investigate(
     incident: Incident,
     *,
-    telemetry: Snapshot | TelemetryIndex | None = None,
+    telemetry: TelemetryIndex,
     limit: int = 6,
     seconds: float = 30,
     llm_limit: int = 12,
@@ -61,7 +60,7 @@ async def investigate(
 
     Args:
         incident: Validated service and alert description.
-        telemetry: Evidence for this incident. Defaults to the synthetic sandbox.
+        telemetry: Normalized evidence for this investigation.
         limit: Maximum queries before the final planning turn.
         seconds: Async deadline for the investigation loop.
         llm_limit: Maximum provider requests including repairs and reviews.
@@ -73,12 +72,8 @@ async def investigate(
     Raises:
         ValueError: If PAGERZERO_MODE selects an unknown planner.
     """
-    if telemetry is None:
-        from .sandbox import samples
-
-        telemetry = samples[incident.service]
     if telemetry.service != incident.service:
-        raise ValueError("Snapshot does not match incident")
+        raise ValueError("Telemetry does not match incident")
     start = perf_counter()
     mode = os.getenv("PAGERZERO_MODE", "offline")
     provider = PROVIDERS.get(mode)
@@ -97,8 +92,7 @@ async def investigate(
         "stop": "",
     }
     client = None
-    indexed = isinstance(telemetry, TelemetryIndex)
-    services = None
+    discovery = {}
 
     async def plan(state: State) -> dict:
         """Choose the next query or validate a final diagnosis.
@@ -111,11 +105,7 @@ async def investigate(
         """
         remaining = limit - len(state["calls"])
         if client is None:
-            decision = (
-                offline_analysis(state["calls"], telemetry.sources)
-                if indexed
-                else offline(state["rows"], state["calls"], telemetry.sources)
-            )
+            decision = offline(state["calls"], telemetry.tools)
         else:
             decision = await online(
                 client,
@@ -128,8 +118,8 @@ async def investigate(
                 budget=budget,
                 reviews=state["reviews"],
                 feedback=state["feedback"],
-                available=telemetry.sources,
-                services=services,
+                tools=telemetry.tools,
+                discovery=discovery,
             )
         if decision is None:
             return {"stop": "invalid_response"}
@@ -140,7 +130,7 @@ async def investigate(
         query = decision.query
         if query:
             if (
-                isinstance(query, AnalysisQuery) != indexed
+                query.tool not in telemetry.tools
                 or query.source not in telemetry.sources
             ):
                 return {"stop": "invalid_response", "reason": "unavailable_source"}
@@ -148,9 +138,14 @@ async def investigate(
                 update.update(stop="limit", reason="tool_calls")
             elif any(
                 c.query == query
-                if indexed
-                else c.query.source == query.source
-                and c.query.contains.casefold() in query.contains.casefold()
+                or (
+                    query.tool.value == "search_logs"
+                    and c.query.tool == query.tool
+                    and query.offset == 0
+                    and len(c.refs) < 5
+                    and c.query.term.casefold() in query.term.casefold()
+                    and c.query.model_copy(update={"term": query.term}) == query
+                )
                 for c in state["calls"]
             ):
                 # Indexed pages may contain new hits even after a broad search.
@@ -171,25 +166,22 @@ async def investigate(
         remaining = limit - len(state["calls"])
         if not valid_refs(finding.references, rows, bool(finding.probable_root_cause)):
             return {"stop": "invalid_evidence"}
-        if not finding.probable_root_cause and client is not None:
+        if not finding.probable_root_cause:
             return {"stop": "inconclusive", "reason": "planner_abstained"}
         # A rejected proposal cannot become verified without new observations.
         if state["reviews"] and state["reviews"][-1].after_calls == len(state["calls"]):
             return {"stop": "inconclusive", "reason": "stalled"}
-        if client is None:
-            review = offline_review(finding, rows, decision.hypothesis)
-        else:
-            review = await verify(
-                client,
-                provider,
-                budget,
-                incident,
-                rows,
-                finding,
-                state["reviews"],
-                remaining,
-                telemetry.sources,
-            )
+        review = await verify(
+            client,
+            provider,
+            budget,
+            incident,
+            rows,
+            finding,
+            state["reviews"],
+            remaining,
+            telemetry.sources,
+        )
         if review is None:
             return {"stop": "invalid_response"}
         try:
@@ -274,8 +266,8 @@ async def investigate(
                         max_retries=0,
                         timeout=seconds,
                     )
-            if indexed and client is not None:
-                services = await asyncio.to_thread(telemetry.list_services)
+            if client is not None:
+                discovery = await asyncio.to_thread(telemetry.discover_telemetry)
             if not snapshot["stop"]:
                 async for state in workflow.astream(
                     snapshot, {"recursion_limit": 5 * limit + 10}, stream_mode="values"

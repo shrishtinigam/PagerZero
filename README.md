@@ -15,9 +15,9 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 | Capability | Available in the MVP | Planned |
 |---|---|---|
 | Agentic Workflows | Stateful LangGraph execution, hypothesis verification, follow-up queries and citation checks | — |
-| Hybrid RAG | Substring search over synthetic incident history | BM25, vector embeddings and reciprocal rank fusion |
-| Tool Orchestration | Read-only queries across logs, metrics, deployments and incidents | MCP, semantic tool discovery and function calling |
-| Adaptive Inference | Offline rules, OpenAI or Groq, early stopping and fixed budgets | Model routing and dynamic reasoning budgets |
+| Hybrid RAG | Literal search over supplied incident history | BM25, vector embeddings and reciprocal rank fusion |
+| Tool Orchestration | Read-only queries across logs, metrics, traces, deployments and incidents | MCP, semantic tool discovery and function calling |
+| Adaptive Inference | Offline exploration, OpenAI or Groq, early stopping and fixed budgets | Model routing and dynamic reasoning budgets |
 | Persistence & Memory | In-memory investigation state and SQLite reports | Persistent checkpointing and experience retrieval |
 | Observability | Execution traces, token usage and latency | Inference costs |
 
@@ -40,10 +40,12 @@ python -m uvicorn pagerzero.api:app --reload
 
 | `PAGERZERO_MODE` | Default model | API key |
 |---|---|---|
-| `offline` (default) | Deterministic rules | None |
+| `offline` (default) | Observations only | None |
 | `openai` | `gpt-4.1-mini` | `OPENAI_API_KEY` |
 | `groq` | `qwen/qwen3.8-27b` | `GROQ_API_KEY` |
 
 [Setup & Docker](docs/setup.md) · [Nine synthetic fixtures](evaluate.py) · [Tests](tests/) · [Changelog](changelog.md) · [Investigation benchmark](docs/investigation.md)
 
 [Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md) | [Telemetry tools](docs/telemetry.md#analysis-tools)
+
+[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion)

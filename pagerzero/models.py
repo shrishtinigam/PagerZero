@@ -15,8 +15,14 @@ class Incident(BaseModel):
     """Describe an alert for a service."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    service: str = Field(pattern=r"^[^/\s]+$")
+    service: str = Field(default="incident", pattern=r"^[^/\s]+$")
     description: Text
+    alert_time: float | str | None = None
+    suspected_services: list[str] = Field(default_factory=list)
+    symptoms: list[str] = Field(default_factory=list)
+    metadata: dict = Field(default_factory=dict)
+    start_time: float | str | None = None
+    end_time: float | str | None = None
 
 
 class Finding(BaseModel):
@@ -29,12 +35,12 @@ class Finding(BaseModel):
     remediation: Text
 
 
-class _Action[T](BaseModel):
+class Decision(BaseModel):
     """Request one query or conclude the investigation with a finding."""
 
     model_config = ConfigDict(extra="forbid")
     hypothesis: Text
-    query: T | None
+    query: AnalysisQuery | None
     finding: Finding | None
 
     @model_validator(mode="after")
@@ -50,14 +56,6 @@ class _Action[T](BaseModel):
         if (self.query is None) == (self.finding is None):
             raise ValueError("Choose exactly one action")
         return self
-
-
-class Decision(_Action[Query]):
-    """Select a small snapshot query."""
-
-
-class AnalysisDecision(_Action[AnalysisQuery]):
-    """Select an indexed analysis operation."""
 
 
 class Call(BaseModel):
