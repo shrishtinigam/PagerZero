@@ -9,10 +9,11 @@ from pydantic import ValidationError
 from evaluate import ground_truth
 from evaluation.rcaeval import Prediction, inspect_case
 from pagerzero.agent import investigate
+from pagerzero.analysis import AnalysisQuery, Log, TelemetryIndex, Tool
 from pagerzero.models import Incident
 from pagerzero.planners import _decision_format
 from pagerzero.sandbox import load_fixtures, samples
-from pagerzero.telemetry import Query, Snapshot, Source
+from pagerzero.telemetry import Source
 
 
 def test_fixture_coverage():
@@ -20,10 +21,16 @@ def test_fixture_coverage():
     assert samples
     for name, label in ground_truth.items():
         if "reference" in label:
-            query = Query(source=Source.deployments, contains="")
-            assert label["reference"] in {
-                row.ref for row in samples[name].search(query)
-            }
+            query = AnalysisQuery(
+                tool="get_deployments",
+                service="",
+                level="",
+                term="",
+                window="all",
+                offset=0,
+            )
+            with samples[name].open_index() as index:
+                assert label["reference"] in {row.ref for row in index.search(query)}
 
 
 def test_reject_labels_inside_fixture(tmp_path):
@@ -37,18 +44,20 @@ def test_reject_labels_inside_fixture(tmp_path):
 def test_external_service_and_missing_sources(monkeypatch):
     monkeypatch.setenv("PAGERZERO_MODE", "offline")
     incident = Incident(service="outside", description="Errors")
-    snapshot = Snapshot(
-        service="outside", records={"logs": ["unexpected"], "metrics": []}
-    )
-    report = asyncio.run(investigate(incident, telemetry=snapshot))
-    assert report.stop == "inconclusive"
-    assert [call.query.source for call in report.calls] == [Source.logs]
-    _, schema = _decision_format([], 3, available=snapshot.sources)
-    assert schema["$defs"]["Source"]["enum"] == ["logs"]
-    _, schema = _decision_format(report.evidence, 2, available=snapshot.sources)
-    assert schema["properties"]["query"] == {"type": "null"}
-    with pytest.raises(ValueError, match="does not match"):
-        asyncio.run(investigate(incident, telemetry=samples["worker"]))
+    with TelemetryIndex("outside", logs=[Log(1, "svc", "", "unexpected")]) as index:
+        report = asyncio.run(investigate(incident, telemetry=index))
+        assert report.stop == "inconclusive"
+        assert [call.query.source for call in report.calls] == [Source.logs]
+        _, schema = _decision_format([], 3, index.tools)
+        assert schema["$defs"]["Tool"]["enum"] == ["search_logs"]
+        assert schema["$defs"]["AnalysisQuery"]["properties"]["term"]["enum"] == [""]
+        _, schema = _decision_format(report.evidence, 2, index.tools)
+        assert schema["properties"]["query"] != {"type": "null"}
+    with (
+        samples["worker"].open_index() as index,
+        pytest.raises(ValueError, match="does not match"),
+    ):
+        asyncio.run(investigate(incident, telemetry=index))
 
 
 def test_preview_and_mock_prediction(tmp_path):
@@ -75,13 +84,11 @@ def test_invalid_csv(tmp_path, body):
         inspect_case(tmp_path, "case-001")
 
 
-def test_planner_lists_only_supplied_sources_inline():
-    prompt, _ = _decision_format([], 3, available=samples["auth"].sources)
-    assert (
-        "Choose a relevant unqueried source (logs, metrics, deployments, history)."
-        in prompt
-    )
-    prompt, _ = _decision_format([], 3, available=(Source.metrics, Source.traces))
-    assert "Choose a relevant unqueried source (metrics, traces)." in prompt
-    prompt, _ = _decision_format([], 0)
-    assert "Choose a relevant unqueried source" not in prompt
+def test_planner_lists_only_supplied_tools_inline():
+    with samples["auth"].open_index() as idx:
+        prompt, schema = _decision_format([], 3, idx.tools)
+        assert "Choose a relevant tool (rank_anomalies, search_logs)." in prompt
+        assert "get_trace_details" not in schema["$defs"]["Tool"]["enum"]
+        assert Tool.get_deployments in idx.tools
+        prompt, _ = _decision_format([], 0, idx.tools)
+        assert "Choose a relevant tool" not in prompt

@@ -1,21 +1,29 @@
 """Validate incidents, planner decisions and reports."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import config
+from .analysis import AnalysisQuery
 from .providers import Mode
 from .telemetry import Evidence, Query, Source
 
-Text = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"\S")]
+Text = Annotated[str, Field(min_length=1, max_length=config.TEXT_CHARS, pattern=r"\S")]
 
 
 class Incident(BaseModel):
     """Describe an alert for a service."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    service: str = Field(pattern=r"^[^/\s]+$")
+    service: str = Field(default="incident", pattern=r"^[^/\s]+$")
     description: Text
+    alert_time: float | str | None = None
+    suspected_services: list[str] = Field(default_factory=list)
+    symptoms: list[str] = Field(default_factory=list)
+    metadata: dict = Field(default_factory=dict)
+    start_time: float | str | None = None
+    end_time: float | str | None = None
 
 
 class Finding(BaseModel):
@@ -33,11 +41,11 @@ class Decision(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     hypothesis: Text
-    query: Query | None
+    query: AnalysisQuery | None
     finding: Finding | None
 
     @model_validator(mode="after")
-    def one_action(self) -> "Decision":
+    def one_action(self) -> Self:
         """Enforce a single action per planner turn.
 
         Returns:
@@ -54,7 +62,7 @@ class Decision(BaseModel):
 class Call(BaseModel):
     """Record a query, the references it returned and its runtime."""
 
-    query: Query
+    query: Query | AnalysisQuery
     refs: list[str]
     latency_ms: float
     rationale: str = ""
@@ -77,7 +85,9 @@ class Review(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     symptom: Text
-    candidates: list[Hypothesis] = Field(min_length=2, max_length=4)
+    candidates: list[Hypothesis] = Field(
+        min_length=config.MIN_HYPOTHESES, max_length=config.MAX_HYPOTHESES
+    )
     verdict: Literal["accept", "investigate", "inconclusive"]
     feedback: Text
     recommended: list[Source]
@@ -101,6 +111,14 @@ class Assessment(Review):
 
     proposal: Finding
     after_calls: int
+
+
+class ArtifactOrigin(BaseModel):
+    """Resolve a page citation against the original file after cleanup."""
+
+    name: str
+    size: int
+    sha256: str
 
 
 class Report(BaseModel):
@@ -130,4 +148,8 @@ class Report(BaseModel):
     tokens: int | None
     reviews: list[Assessment] = Field(default_factory=list)
     llm_calls: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    truncated_completions: int = 0
     termination_reason: str = ""
+    artifacts: dict[str, ArtifactOrigin] = Field(default_factory=dict)

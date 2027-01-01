@@ -3,6 +3,8 @@
 import os
 from typing import Literal, NamedTuple
 
+from . import config
+
 Mode = Literal["offline", "openai", "groq"]
 
 
@@ -22,7 +24,7 @@ PROVIDERS = {
 }
 
 
-def completion_options(provider: Provider) -> dict[str, str]:
+def completion_options(provider: Provider) -> dict:
     """Select the model and keep Qwen's JSON within the completion budget.
 
     Args:
@@ -34,5 +36,12 @@ def completion_options(provider: Provider) -> dict[str, str]:
     model = os.getenv("PAGERZERO_MODEL", "").strip() or provider.default_model
     options = {"model": model}
     if provider == PROVIDERS["groq"] and model == provider.default_model:
-        options["reasoning_effort"] = "none"
+        effort = (
+            os.getenv("PAGERZERO_REASONING_EFFORT", "").strip() or config.QWEN_EFFORT
+        )
+        if effort not in {"none", "low", "medium", "high", "default"}:
+            raise ValueError("Invalid PAGERZERO_REASONING_EFFORT")
+        options["reasoning_effort"] = effort
+        if effort not in ("none", "default"):
+            options["extra_body"] = {"reasoning_format": "hidden"}
     return options

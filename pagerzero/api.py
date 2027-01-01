@@ -1,5 +1,6 @@
 """Expose incident creation and retrieval through FastAPI."""
 
+import csv
 import os
 import sqlite3
 from contextlib import closing
@@ -8,8 +9,9 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException
 from starlette.concurrency import run_in_threadpool
 
-from .agent import investigate
-from .models import Incident, Report
+from .dataset import Submission, investigate_submission
+from .models import Report
+from .pdf import DocumentError
 from .sandbox import samples
 
 app = FastAPI(title="PagerZero")
@@ -46,18 +48,28 @@ def database(report_id: str, report: Report | None = None) -> Report:
 
 
 @app.post("/incidents", status_code=201)
-async def create(incident: Incident) -> Report:
-    """Investigate an incident and persist the completed report.
-
-    Args:
-        incident: Service and alert description for the sandbox.
-
-    Returns:
-        The saved report, including its retrieval ID.
-    """
-    if incident.service not in samples:
-        raise HTTPException(422, f"Choose one of {list(samples)}")
-    report = await investigate(incident, telemetry=samples[incident.service])
+async def create(incident: Submission) -> Report:
+    """Investigate inline files or telemetry or select a bundled demo by service."""
+    if incident.telemetry is None and incident.artifacts is None:
+        demo = samples.get(incident.service)
+        if demo is None:
+            raise HTTPException(422, "Provide telemetry for this service")
+        incident = incident.model_copy(
+            update={
+                "telemetry": demo.telemetry,
+                "alert_time": demo.alert_time
+                if incident.alert_time is None
+                else incident.alert_time,
+            }
+        )
+    try:
+        report = await investigate_submission(incident)
+    except DocumentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, csv.Error) as exc:
+        raise HTTPException(
+            422, "Invalid telemetry or artifact. Check mappings, values and time range."
+        ) from exc
     return await run_in_threadpool(database, report.id, report)
 
 

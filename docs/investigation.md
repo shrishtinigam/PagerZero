@@ -1,5 +1,11 @@
 # Investigation benchmark
 
+[Latest paired Groq results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
+
+## PR #4 baseline
+
+The current offline planner only explores telemetry and abstains. Run the historical commit to reproduce rule-based scores.
+
 2026-12-26 · Baseline `b3cef0d` · Groq `qwen/qwen3.8-27b` · One pass per variant
 
 | Run | Keyword matches | Trigger or abstention | Premature / all | Errors | Tools / case | Mean latency | Tokens |
@@ -42,6 +48,72 @@ Commit `7feee35` restricted references to observed IDs and tightened candidate v
 - Auth cited the signer change twice. Pass 2 stopped at the rejected JWT key.
 - Pass 3 reached the worker request budget and rejected invalid catalog citations.
 - Export, search and unknown correctly abstained in all three passes.
+
+## Early PR #6 diagnostics
+
+Iterations used different prompts and schemas. The three-pass row covers three runs of the same nine cases. Short debugging probes are excluded.
+
+| Iteration | Keyword | Trigger or abstention | Errors | Reported tokens |
+|---|---:|---:|---:|---:|
+| Initial 3 passes combined | 4/27 | 4/27 | 14 | 52,047 |
+| Overview filters constrained | 1/9 | 1/9 | 8 | 45,293 |
+| Per-tool schemas | 3/9 | 3/9 | 0 | 39,510 |
+| Earlier follow-up guard | 3/9 | 2/9 | 3 | 72,286 |
+
+The per-tool schema pass abstained on all nine cases. In the follow-up guard run, checkout identified the new pool size but omitted the old value required by the scorer. Earlier PR #5 runs recorded 22/36 trigger or abstention matches on a different representation.
+
+## Paired Groq run, 2027-01-01
+
+One investigation per setting for each of nine synthetic fixtures, alternating which setting ran first. The model was `qwen/qwen3.8-27b`. Both arms used the same fixtures, prompts, tools, scorer and limits (6 queries, 12 requests, 24,000 tokens, 700 tokens per completion and 30 seconds per investigation).
+
+| Effort | Keyword or abstention | Trigger or abstention | Budget stops | Mean tools | Mean latency | Input tokens | Output tokens | Estimated USD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none | 7/9 | 7/9 | 1 | 4.44 | 6.73 s | 76,414 | 10,471 | 0.1030 |
+| low | 6/9 | 6/9 | 2 | 4.11 | 10.39 s | 79,119 | 24,569 | 0.1616 |
+
+| Case | none | low |
+|---|---|---|
+| checkout | Trigger match | Trigger match |
+| worker | Token budget | Stalled |
+| auth | Trigger match | Token budget |
+| gateway | Abstained | Token budget |
+| catalog | Trigger match | Trigger match |
+| proxy | Trigger match | Trigger match |
+| export | Correct abstention | Correct abstention |
+| search | Correct abstention | Correct abstention |
+| unknown | Correct abstention | Correct abstention |
+
+- Across both settings, the provider reported 0 length-truncated completions. This historical run used a byte-based reservation that could stop investigations below 24,000 reported tokens. See [current budget behavior](setup.md) before comparing later runs.
+- The scorer checks specific phrases, citations on four change cases and expected abstentions. It misses factual errors. For example, checkout with `none` got the pool change right but dated it December 25 instead of December 26.
+- Estimates use [Groq pricing](https://console.groq.com/docs/models) of $0.80 per million input and $4.00 per million output tokens. One pair per case cannot establish a reliable ranking.
+- Reproduce with `python benchmark.py --compare-effort` in Groq mode with the default model. This runs 18 billable investigations and emits one JSON line per result.
+
+## Groq rerun with provider-reported usage, 2027-01-01
+
+Repeated the paired run above using the same nine fixtures and model. The 24,000-token budget now checks reported usage before the next request. Each call still allows 700 output tokens. No live RCAEval data was sent.
+
+| Effort | Trigger or abstention | Diagnoses | Correct abstentions | Token stops | Mean tools | Mean seconds | Tokens | Est. USD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none | 6/9 | 4/6 | 2/3 | 0 | 4.00 | 6.23 | 68,228 | 0.0792 |
+| low | 6/9 | 4/6 | 2/3 | 0 | 4.11 | 13.31 | 107,156 | 0.1681 |
+
+| Case | none | low |
+|---|---|---|
+| checkout | Match | Match |
+| worker | Match | Match |
+| auth | Match | Match |
+| gateway | insufficient evidence | Match |
+| catalog | Match | stalled |
+| proxy | invalid response | stalled |
+| export | 12-call limit | Unsupported diagnosis |
+| search | Correct abstention | Correct abstention |
+| unknown | Correct abstention | Correct abstention |
+
+Both settings saw all 12 telemetry rows in the initial preview for each case. The run tests diagnosis on small inputs. It does not establish large-file retrieval quality or isolate the effect of budget accounting. Each setting ran once per case. The scorer can accept unsupported details, such as the assertion in the low-effort auth response that validators skipped a JWKS refresh. The evidence shows a key change and rejection, but does not directly record a refresh failure.
+
+- The earlier run had three token stops. This run had none, and no case reached 24,000 reported tokens. The provider reported zero length-truncated completions. The proxy failure under `none` was an invalid model response. Its exact validation error was not logged.
+- Export under `low` claimed a separate full spool volume despite no volume-level telemetry. This is a false positive on an expected abstention.
+- Usage for `none` was 60 calls, 60,530 input tokens and 7,698 output tokens. Usage for `low` was 69 calls, 81,422 input tokens and 25,734 output tokens. Estimates use the [Groq rates](https://console.groq.com/docs/models) above.
 
 ## Reproduce
 

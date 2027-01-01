@@ -1,6 +1,6 @@
 # Run the PagerZero MVP
 
-Investigate a synthetic service alert through a REST API. The default offline planner uses deterministic rules. OpenAI and Groq modes let the model choose each query based on the evidence so far.
+Submit inline telemetry, [incident files](artifacts.md) or a demo alert through the REST API. Offline mode returns observations. OpenAI and Groq modes let the model choose each query based on the evidence so far.
 
 ## Run locally
 
@@ -32,19 +32,19 @@ curl -X POST http://127.0.0.1:8000/incidents -H 'Content-Type: application/json'
 curl http://127.0.0.1:8000/incidents/REPLACE_WITH_RETURNED_ID
 ```
 
-Choose `checkout`, `auth`, `worker`, `catalog`, `gateway`, `proxy`, `export`, `search` or `unknown` (normal signals). Service selects a fixed sandbox. Offline rules use telemetry only. The description becomes the report summary and informs planning in both online modes.
+Choose `checkout`, `auth`, `worker`, `catalog`, `gateway`, `proxy`, `export`, `search` or `unknown` (normal signals). When both `telemetry` and `artifacts` are omitted, the service selects a demo. Offline mode collects observations and abstains. The description becomes the report summary and informs planning in both online modes.
 
 ## Provider setup
 
 | PAGERZERO_MODE | Key in .env | Default model |
 |---|---|---|
-| offline | None | Deterministic rules |
+| offline | None | Observations only |
 | openai | OPENAI_API_KEY | gpt-4.1-mini |
 | groq | GROQ_API_KEY | qwen/qwen3.8-27b |
 
 For example, set `PAGERZERO_MODE=groq` and fill in `GROQ_API_KEY` in `.env`. Leave `PAGERZERO_MODEL` empty to use the provider default. Clear overrides when switching providers. Both modes use the same AsyncOpenAI chat planner. The default Groq model runs with reasoning disabled to fit the JSON response budget.
 
-Run `python evaluate.py` once for each mode to score the nine synthetic fixtures. Exported variables take precedence over `.env`. Restart Uvicorn after editing the file. For Docker, pass `--env-file .env` to `docker run` before the image name.
+Run `python evaluate.py` to inspect offline observations or score live diagnoses. Exported variables take precedence over `.env`. Restart Uvicorn after editing the file. For Docker, pass `--env-file .env` to `docker run` before the image name.
 
 A saved report can have a null diagnosis. Check `stop` for `missing_credentials` or `authentication_error` (check the selected key), `rate_limited` (wait before retrying), or `invalid_response` (check model compatibility and output length). The default models use strict JSON Schema. Other model IDs use JSON mode with local validation. The planner retries malformed decisions once per turn within the existing deadline. Authentication failures and throttling stop immediately. No provider fallback occurs.
 
@@ -52,7 +52,7 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 
 - **Plan** — Select a source based on evidence gaps. Skip searches already covered by a broader substring query.
 - **Collect** — Store evidence by reference and record the query purpose in `calls[].rationale`.
-- **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. An online diagnosis needs support from two sources including current logs or metrics.
+- **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator groups identical attachments by the SHA-256 checksum of their original bytes.
 - **Replan** — Pass review feedback and candidate updates back to the planner. Return a null cause if the investigation stalls or evidence remains insufficient.
 - **Inspect** — Read `reviews` for proposals, competing hypotheses, verdicts and follow-up recommendations. Existing reports can omit the new fields.
 
@@ -60,12 +60,17 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 |---|---|
 | 6 queries | Executed searches |
 | 12 LLM calls | Planner, evaluator and format repairs combined |
-| 24,000 tokens | Reserve estimated input bytes plus framing and up to 700 completion tokens per call. Settle against reported usage when available. |
-| 30 seconds | Async investigation deadline |
+| 24,000 tokens | Soft limit on reported input and output across the investigation |
+| 700 completion tokens | Output cap for each individual request |
+| 30 seconds | Investigation loop after file parsing and indexing |
 
-`stop=limit` identifies budget exhaustion through `termination_reason`. Timeouts and provider errors retain their existing stop codes. Missing usage keeps the reservation and sets reported tokens to null. Actual provider charges may differ from token estimates.
+Edit `token_budget` and `completion_tokens` in [config.json](../pagerzero/config.json) and restart the process. For Docker, rebuild the image or mount the file at `/app/pagerzero/config.json`. A zero investigation budget disables provider calls.
 
-Offline mode uses deterministic signature and threshold checks. Shared terms can suggest a deployment lead. Review these leads manually.
+PagerZero counts provider usage for planner, verifier and repair responses before parsing their content. It uses `total_tokens` or the sum of reported prompt and completion counts. The response that reaches or exceeds the threshold is processed normally. A subsequent request stops with `stop=limit` and `termination_reason=tokens`. The last request can exceed the threshold by its entire input and output, so this is not a billing cap.
+
+A successful response without usable counts blocks subsequent inference with `usage_missing`. A provider JSON rejection still permits a bounded repair. Incomplete usage is reported as null. Timeouts and provider errors keep their existing stop codes.
+
+Offline mode runs available summaries and searches with zero provider calls. It returns an inconclusive finding. Older reports may contain diagnoses from retired signature rules.
 
 SQLite stores the final report including the call trace, investigation duration and reported token usage. A null cause means no diagnosis. Inspect `stop` for uncertainty, limits or errors. This local demo has no authentication or production connectors.
 

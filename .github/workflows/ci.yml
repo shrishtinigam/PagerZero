@@ -49,10 +49,11 @@ jobs:
             --json '{"service":"auth","description":"Users cannot sign in"}' "$url/incidents")
           test "$status" = 201
           jq -e '
-            .mode == "offline" and .stop == "completed" and .service == "auth"
-            and (.finding.probable_root_cause | contains("Signing key"))
-            and (.finding.references | length >= 2)
-            and ((.finding.references - [.evidence[].ref]) | length == 0)
+            .mode == "offline" and .stop == "inconclusive" and .service == "auth"
+            and .finding.probable_root_cause == null
+            and (.evidence | length > 0) and .tokens == 0
+            and ([.calls[].query.tool] | contains(["rank_anomalies","search_logs","get_deployments"]))
+            and (([.calls[].refs[]] - [.evidence[].ref]) | length == 0)
           ' report.json
           id=$(jq -er .id report.json)
           docker rm -f api

@@ -4,10 +4,13 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import config
+
 
 class Source(StrEnum):
     """Identify a read-only data source."""
 
+    artifacts = "artifacts"
     logs = "logs"
     metrics = "metrics"
     deployments = "deployments"
@@ -20,7 +23,7 @@ class Query(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     source: Source
-    contains: str = Field(max_length=80)
+    contains: str = Field(max_length=config.LEGACY_FILTER_CHARS)
 
 
 class Evidence(BaseModel):
@@ -29,24 +32,12 @@ class Evidence(BaseModel):
     model_config = ConfigDict(frozen=True)
     ref: str
     text: str
+    artifact_sha256: str | None = Field(default=None, exclude=True, repr=False)
 
 
-class Snapshot(BaseModel):
-    """Represent a bounded set of observations with stable source-local row IDs."""
+class Preview(BaseModel):
+    """Display file samples for inspection only."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     service: str = Field(pattern=r"^[^/\s]+$")
     records: dict[Source, tuple[str, ...]] = Field(min_length=1)
-
-    @property
-    def sources(self) -> tuple[Source, ...]:
-        """Expose only sources containing observations."""
-        return tuple(source for source, rows in self.records.items() if rows)
-
-    def search(self, query: Query) -> list[Evidence]:
-        """Filter without renumbering the original records."""
-        return [
-            Evidence(ref=f"{self.service}/{query.source}/{i}", text=row)
-            for i, row in enumerate(self.records.get(query.source, ()), 1)
-            if query.contains.casefold() in row.casefold()
-        ]

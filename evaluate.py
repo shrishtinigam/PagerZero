@@ -4,8 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from pagerzero.agent import investigate
-from pagerzero.models import Incident
+from pagerzero.dataset import investigate_submission
 from pagerzero.sandbox import samples
 
 labels_path = Path(__file__).parent / "evaluation/synthetic/ground_truth.json"
@@ -14,6 +13,12 @@ cases = {
     name: (samples[name].description, tuple(label["keywords"]))
     for name, label in ground_truth.items()
 }
+
+
+async def run_case(service: str):
+    """Use the same public payload and graph as the HTTP endpoint."""
+    payload = samples[service]
+    return await investigate_submission(payload)
 
 
 def matches(cause: str | None, labels: tuple[str, ...]) -> bool:
@@ -40,7 +45,10 @@ async def evaluate() -> None:
     load_dotenv(".env")
     hits = 0
     for service, (description, labels) in cases.items():
-        report = await investigate(Incident(service=service, description=description))
+        report = await run_case(service)
+        if report.mode == "offline":
+            print(service, report.stop, len(report.evidence), "observations")
+            continue
         cause = report.finding.probable_root_cause
         ok = report.stop in ("completed", "inconclusive") and matches(cause, labels)
         hits += ok
@@ -53,7 +61,8 @@ async def evaluate() -> None:
             len(report.calls),
             report.tokens,
         )
-    print(f"{hits}/{len(cases)} label matches")
+    if report.mode != "offline":
+        print(f"{hits}/{len(cases)} label matches")
 
 
 if __name__ == "__main__":

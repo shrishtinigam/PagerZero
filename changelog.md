@@ -1,7 +1,18 @@
 # Changelog
 
+## 2027-01-01
+
+- [FIX] Count identical attachments once and limit mapped field discovery to the requested time window.
+- [UPDATE] Set soft investigation and per-call output limits in `pagerzero/config.json`. Provider usage replaces byte estimates.
+- [NEW] Attach text files and PDFs, browse the file inventory and cite evidence from individual files.
+- [NEW] Compare Qwen reasoning effort on paired synthetic incidents.
+- [UPDATE] Configure preview sizes, paging and call limits in `pagerzero/config.py`.
+- [NEW] Submit mapped JSON, JSONL or CSV records and inspect original fields during investigation.
+- [BREAKING] Offline reports now return observations and a null diagnosis. New calls use typed tool arguments. Stored reports remain readable.
+
 ## 2026-12-31
 
+- [NEW] Compare metric shifts, inspect exact log matches and follow trace spans in indexed telemetry.
 - [NEW] Check local RCAEval telemetry files offline without model calls.
 - [UPDATE] Load synthetic incidents from JSON and limit queries to available sources.
 
