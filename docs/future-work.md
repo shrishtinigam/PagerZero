@@ -1,6 +1,8 @@
 # PagerZero ideas for later
 
-These are open questions and experiments, not committed milestones. Update this file as decisions change.
+[Current architecture](architecture.md) · [Six-phase roadmap](roadmap.md)
+
+These are open questions and experiments. Phase labels connect issues to the roadmap. Move resolved behavior into the architecture document when it ships.
 
 ## Files and retention
 
@@ -29,12 +31,24 @@ These are open questions and experiments, not committed milestones. Update this 
 ## Investigation behavior and experiments
 
 - Test when independent signals in a single file can corroborate a diagnosis. Today one file counts as one source. Check for overlapping exports and reformatted copies that differ in bytes but repeat the same evidence.
-- Revisit forced tool use. With mapped telemetry alone, the planner can require overview queries even when the first preview contains every record. Give complete preview records verifiable source IDs so the investigator can propose a diagnosis directly. Keep independent verification and request more evidence when needed. Test mixed inputs and incomplete previews too. An empty attachment currently changes the opening action schema.
+- **Phase 2 — Preview citations.** The planner sees preview records that the validator cannot accept as evidence. Map complete, visible records and fully displayed file contents to verifiable references after trimming. Show source coverage. Test partial samples, mixed inputs, out-of-window rows, duplicate reads and fabricated citations.
+- **Phase 5 — Forced tool use.** The opening schema can require an unfiltered overview even after a complete preview. An empty attachment changes the available actions. Test targeted first queries, immediate proposals, abstention and reviewer follow-up without a prescribed query order. Keep verification and measure premature conclusions separately.
 - Isolate the value of initial context. Compare metadata only, bounded previews and a direct full-evidence baseline without tools on cases that fit. Keep the model, reasoning effort, cases, scoring and budgets matched. Record how much evidence each arm actually saw.
 - Keep the nine small fixtures for regression testing. Add unseen cases with varying source types and sizes, unrelated deployments, delayed effects, competing causes and missing evidence. Separate diagnosis accuracy from correct abstentions.
 - Check factual claims against cited records, including timestamps and values. The checkout scorer accepted a date one day early and previously rejected a plausible diagnosis missing the old pool size.
 - Measure JSON repair attempts and recoveries separately from terminal invalid responses and truncated completions.
 - Measure how often the final call crosses the soft token limit and by how much. Track call-limit stops separately from token stops and evaluate a per-investigation cost ceiling.
+
+## Session and context
+
+- **Phase 2.** Decide how to resume after temporary files disappear. Compare verified resubmission with opt-in retention. Test interruption, missing or changed inputs, checkpoint compatibility, uncertain usage after a failed request and isolation across investigations.
+- **Phase 4.** Preserve open questions, contradictory evidence and recoverable result references when initial samples leave the prompt. Measure repeated queries and token duplication. Verify provider caching support and actual cache hits before claiming savings.
+
+## Longer-term integrations
+
+- Explore MCP and dynamic tool discovery as the registry grows. Compare exact computation, retrieval and combined approaches under matched budgets before adding hybrid search with embeddings and reciprocal rank fusion.
+- Evaluate adaptive reasoning effort and model routing by task. Keep cross-incident memory separate from single-investigation recovery. Define consent and access boundaries before reusing past evidence.
+- Consider PagerDuty ingestion and a dashboard after the investigation and report contracts stabilize.
 
 ## Maintenance and storage
 

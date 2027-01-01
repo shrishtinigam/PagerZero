@@ -8,6 +8,8 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 
 ## Architecture
 
+[Current implementation](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Future work](docs/future-work.md)
+
 <img width="1554" height="1204" alt="image" src="https://github.com/user-attachments/assets/e7541ca9-4d66-4a6a-917a-fe2bd949f4be" />
 
 ## Core Features
