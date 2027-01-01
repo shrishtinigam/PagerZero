@@ -32,6 +32,7 @@ class Evidence(BaseModel):
     model_config = ConfigDict(frozen=True)
     ref: str
     text: str
+    artifact_sha256: str | None = Field(default=None, exclude=True, repr=False)
 
 
 class Preview(BaseModel):

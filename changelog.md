@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+- [FIX] Count identical attachments once and limit mapped field discovery to the requested time window.
 - [UPDATE] Set soft investigation and per-call output limits in `pagerzero/config.json`. Provider usage replaces byte estimates.
 - [NEW] Attach text files and PDFs, browse the file inventory and cite evidence from individual files.
 - [NEW] Compare Qwen reasoning effort on paired synthetic incidents.

@@ -45,6 +45,24 @@ def test_local_snapshot_isolation_and_unicode_paging(tmp_path):
     assert path.read_text() == "overwritten"
 
 
+def test_duplicate_files_cannot_corroborate_across_pages(tmp_path):
+    body = "x" * 450 + "failure"
+    copy = tmp_path / "renamed.txt"
+    copy.write_bytes(body.encode())
+    with request(("one.txt", body), ("two.txt", body + "!")).open_index(
+        files=(copy,)
+    ) as idx:
+        rows = [
+            idx.search(read(key))[page]
+            for key, page in (("A1", 0), ("A2", 0), ("A3", 1))
+        ]
+        original, distinct, duplicate = [r.ref for r in rows]
+        assert valid_refs([original, duplicate], rows, False)
+        assert not valid_refs([original, duplicate], rows, True)
+        assert valid_refs([original, distinct], rows, True)
+        assert set(rows[0].model_dump()) == {"ref", "text"}
+
+
 def test_inventory_full_and_bounded():
     csv = 'id,label\n1,"line\nbreak"\n' + "".join(
         f"{n},event\n" for n in range(2, 3001)

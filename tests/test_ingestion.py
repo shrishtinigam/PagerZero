@@ -50,6 +50,38 @@ def test_mapping_equivalence(fmt, data):
         assert Tool.summarize_errors not in idx.tools
 
 
+@pytest.mark.parametrize(
+    "bounds", [{"start_time": 1}, {"end_time": 2}, {"start_time": 1, "end_time": 2}]
+)
+def test_discovery_scopes_field_names_to_visible_records(bounds):
+    excluded = 0 if "start_time" in bounds else 2
+    rows = [
+        {
+            "message": "early or late",
+            "timestamp": excluded,
+            "outside": 1,
+            "attributes": {"hidden": 2},
+        },
+        {
+            "message": "in range",
+            "timestamp": 1,
+            "inside": 3,
+            "attributes": {"visible": 4},
+        },
+        {"message": "undated", "undated_key": 5},
+    ]
+    batch = {"source": "logs", "data": rows}
+    with payload(batch, **bounds).open_index() as idx:
+        expected = {"logs/" + key for key in (*rows[1], "visible")}
+        assert set(idx.discover_telemetry()["fields"]) == expected
+        assert set(idx.first_view()["fields"]) == expected
+        assert idx.raw_record(Source.logs, 1) == rows[0]
+    with payload(batch).open_index() as idx:
+        assert {"logs/outside", "logs/hidden", "logs/undated_key"} <= set(
+            idx.discover_telemetry()["fields"]
+        )
+
+
 def test_raw_fields_isolation_and_paging():
     record = {
         "message": "hello" * 600,

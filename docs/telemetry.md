@@ -26,7 +26,7 @@ POST /incidents accepts inline batches. Omit both `telemetry` and [artifacts](ar
 
 - Each batch supplies an array of JSON objects or text with format json, jsonl or csv. The API never opens user-supplied paths. Use Python streams for large files.
 - Map canonical keys to source column names using fields. Use default_service when missing. Extra keys and nested objects remain in the parsed row. CSV cells remain strings. Source order determines record IDs.
-- Timestamps accept timezone-aware ISO 8601 or epoch values with timestamp_unit of s, ms, us or ns. Optional start_time (inclusive) and end_time (exclusive) scope timestamped records. Undated records stay outside an explicit range. Discovery can still include field names from excluded rows. Filter sensitive columns before submission. Alert time splits comparisons. Without one, cross-window tools are unavailable.
+- Timestamps accept timezone-aware ISO 8601 or epoch values with timestamp_unit of s, ms, us or ns. Optional start_time (inclusive) and end_time (exclusive) scope timestamped records. Undated records stay outside an explicit range. Discovery lists only field names and attribute keys present within the requested range. Filter sensitive columns before submission. Alert time splits comparisons. Without one, cross-window tools are unavailable.
 - Python callers can use Submission.model_validate(payload) and await investigate_submission(submission) from pagerzero.dataset. Online mode can expose retrieved data including raw fields to the provider. Use approved, sanitized telemetry only.
 
 | Source | Canonical keys |

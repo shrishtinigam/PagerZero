@@ -28,11 +28,15 @@ These are open questions and experiments, not committed milestones. Update this 
 
 ## Investigation behavior and experiments
 
-- Check source independence using original checksums. Two copies of one file currently pass the source-count check. Test repeat uploads, duplicate basenames and distinct files with different content.
-- Apply the requested time range to field discovery. Test a key present only in an excluded row.
+- Test when independent signals in a single file can corroborate a diagnosis. Today one file counts as one source. Check for overlapping exports and reformatted copies that differ in bytes but repeat the same evidence.
 - Revisit forced tool use. With mapped telemetry alone, the planner can require overview queries even when the first preview contains every record. Give complete preview records verifiable source IDs so the investigator can propose a diagnosis directly. Keep independent verification and request more evidence when needed. Test mixed inputs and incomplete previews too. An empty attachment currently changes the opening action schema.
 - Isolate the value of initial context. Compare metadata only, bounded previews and a direct full-evidence baseline without tools on cases that fit. Keep the model, reasoning effort, cases, scoring and budgets matched. Record how much evidence each arm actually saw.
 - Keep the nine small fixtures for regression testing. Add unseen cases with varying source types and sizes, unrelated deployments, delayed effects, competing causes and missing evidence. Separate diagnosis accuracy from correct abstentions.
 - Check factual claims against cited records, including timestamps and values. The checkout scorer accepted a date one day early and previously rejected a plausible diagnosis missing the old pool size.
 - Measure JSON repair attempts and recoveries separately from terminal invalid responses and truncated completions.
 - Measure how often the final call crosses the soft token limit and by how much. Track call-limit stops separately from token stops and evaluate a per-investigation cost ceiling.
+
+## Maintenance and storage
+
+- Separate indexing, queries and tool execution in `analysis.py`. Keep planner schemas, runtime checks and tool descriptions consistent by sharing definitions.
+- Profile temporary SQLite storage and indexing time, including field discovery for bounded windows. The 99 MB RE2-OB sample used about 355 MB of temporary disk. Reduce duplication while preserving original records and stable citations.

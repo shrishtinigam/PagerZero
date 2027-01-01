@@ -52,7 +52,7 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 
 - **Plan** — Select a source based on evidence gaps. Skip searches already covered by a broader substring query.
 - **Collect** — Store evidence by reference and record the query purpose in `calls[].rationale`.
-- **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator counts distinct attachment IDs even if their contents match.
+- **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator groups identical attachments by the SHA-256 checksum of their original bytes.
 - **Replan** — Pass review feedback and candidate updates back to the planner. Return a null cause if the investigation stalls or evidence remains insufficient.
 - **Inspect** — Read `reviews` for proposals, competing hypotheses, verdicts and follow-up recommendations. Existing reports can omit the new fields.
 

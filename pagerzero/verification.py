@@ -24,18 +24,21 @@ query in feedback. If observations are inconsistent or normal and no useful chec
 choose inconclusive. Avoid speculative dependencies. Keep feedback under {config.FEEDBACK_WORDS} words."""
 
 
-def _origin(ref: str) -> str:
-    """Count pages of the same attachment as a single source."""
-    _, source, key = ref.split("/", 2)
-    return key.partition("-")[0] if source == "artifacts" else source
+def _origin(row: Evidence) -> str | None:
+    """Count all pages and copies of one original file as one source."""
+    _, source, _ = row.ref.split("/", 2)
+    return row.artifact_sha256 if source == "artifacts" else source
 
 
 def valid_refs(refs: list[str], rows: list[Evidence], positive: bool) -> bool:
     """Verify provenance and require distinct sources for a diagnosis."""
-    observed = {r.ref for r in rows if "/artifacts/catalog-" not in r.ref}
-    return set(refs) <= observed and (
-        not positive or len({_origin(r) for r in refs}) >= config.MIN_SOURCES
-    )
+    observed = {r.ref: r for r in rows if "/artifacts/catalog-" not in r.ref}
+    if not set(refs) <= observed.keys():
+        return False
+    if not positive:
+        return True
+    origins = {_origin(observed[ref]) for ref in refs}
+    return len(origins - {None}) >= config.MIN_SOURCES
 
 
 async def verify(

@@ -226,6 +226,13 @@ class TelemetryIndex:
                                 end if end is not None else math.inf,
                             ),
                         )
+                    # Rebuild discovery metadata from the same scoped view as previews.
+                    db.execute("DELETE FROM fields")
+                    db.execute("""INSERT OR IGNORE INTO fields
+                        SELECT r.source, f.key FROM raw r, json_each(r.record) f""")
+                    db.execute("""INSERT OR IGNORE INTO fields
+                        SELECT r.source, f.key FROM raw r, json_each(r.record, '$.attributes') f
+                        WHERE json_type(r.record, '$.attributes') = 'object'""")
                     counts = dict(
                         db.execute("SELECT source,count(*) FROM raw GROUP BY source")
                     )
@@ -413,7 +420,11 @@ class TelemetryIndex:
             if file is None:
                 return []
             return [
-                Evidence(ref=f"{self.service}/artifacts/{key}", text=text)
+                Evidence(
+                    ref=f"{self.service}/artifacts/{key}",
+                    text=text,
+                    artifact_sha256=file.sha256,
+                )
                 for key, text in file.read(query.offset)
             ]
         with closing(self._connect()) as db:
