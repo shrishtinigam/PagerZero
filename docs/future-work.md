@@ -28,7 +28,9 @@ These are open questions and experiments, not committed milestones. Update this 
 
 ## Investigation behavior and experiments
 
-- Revisit forced tool use. With mapped telemetry alone, the planner can require overview queries even when the first preview contains every record. Give complete preview records verifiable source IDs so the investigator can propose a diagnosis directly. Keep independent verification and request more evidence when needed. Test mixed inputs and incomplete previews too.
+- Check source independence using original checksums. Two copies of one file currently pass the source-count check. Test repeat uploads, duplicate basenames and distinct files with different content.
+- Apply the requested time range to field discovery. Test a key present only in an excluded row.
+- Revisit forced tool use. With mapped telemetry alone, the planner can require overview queries even when the first preview contains every record. Give complete preview records verifiable source IDs so the investigator can propose a diagnosis directly. Keep independent verification and request more evidence when needed. Test mixed inputs and incomplete previews too. An empty attachment currently changes the opening action schema.
 - Isolate the value of initial context. Compare metadata only, bounded previews and a direct full-evidence baseline without tools on cases that fit. Keep the model, reasoning effort, cases, scoring and budgets matched. Record how much evidence each arm actually saw.
 - Keep the nine small fixtures for regression testing. Add unseen cases with varying source types and sizes, unrelated deployments, delayed effects, competing causes and missing evidence. Separate diagnosis accuracy from correct abstentions.
 - Check factual claims against cited records, including timestamps and values. The checkout scorer accepted a date one day early and previously rejected a plausible diagnosis missing the old pool size.

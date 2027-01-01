@@ -1,6 +1,10 @@
 # Investigation benchmark
 
-Historical PR #4 results. The current offline planner only explores telemetry and abstains. Run the historical commit to reproduce rule-based scores.
+[Latest paired Groq results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
+
+## PR #4 baseline
+
+The current offline planner only explores telemetry and abstains. Run the historical commit to reproduce rule-based scores.
 
 2026-12-26 · Baseline `b3cef0d` · Groq `qwen/qwen3.8-27b` · One pass per variant
 
@@ -44,6 +48,19 @@ Commit `7feee35` restricted references to observed IDs and tightened candidate v
 - Auth cited the signer change twice. Pass 2 stopped at the rejected JWT key.
 - Pass 3 reached the worker request budget and rejected invalid catalog citations.
 - Export, search and unknown correctly abstained in all three passes.
+
+## Early PR #6 diagnostics
+
+Iterations used different prompts and schemas. The three-pass row covers three runs of the same nine cases. Short debugging probes are excluded.
+
+| Iteration | Keyword | Trigger or abstention | Errors | Reported tokens |
+|---|---:|---:|---:|---:|
+| Initial 3 passes combined | 4/27 | 4/27 | 14 | 52,047 |
+| Overview filters constrained | 1/9 | 1/9 | 8 | 45,293 |
+| Per-tool schemas | 3/9 | 3/9 | 0 | 39,510 |
+| Earlier follow-up guard | 3/9 | 2/9 | 3 | 72,286 |
+
+The per-tool schema pass abstained on all nine cases. In the follow-up guard run, checkout identified the new pool size but omitted the old value required by the scorer. Earlier PR #5 runs recorded 22/36 trigger or abstention matches on a different representation.
 
 ## Paired Groq run, 2027-01-01
 

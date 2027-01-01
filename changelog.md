@@ -2,10 +2,10 @@
 
 ## 2027-01-01
 
-- [UPDATE] Set token limits in `pagerzero/config.json`. Investigations now use reported token usage and keep the response that crosses the threshold.
+- [UPDATE] Set soft investigation and per-call output limits in `pagerzero/config.json`. Provider usage replaces byte estimates.
 - [NEW] Attach text files and PDFs, browse the file inventory and cite evidence from individual files.
 - [NEW] Compare Qwen reasoning effort on paired synthetic incidents.
-- [UPDATE] Configure investigation limits and preview sizes in `pagerzero/config.py`.
+- [UPDATE] Configure preview sizes, paging and call limits in `pagerzero/config.py`.
 - [NEW] Submit mapped JSON, JSONL or CSV records and inspect original fields during investigation.
 - [BREAKING] Offline reports now return observations and a null diagnosis. New calls use typed tool arguments. Stored reports remain readable.
 

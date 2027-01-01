@@ -1,6 +1,6 @@
 # Run the PagerZero MVP
 
-Submit inline telemetry or a demo alert through the REST API. Offline mode returns observations. OpenAI and Groq modes let the model choose each query based on the evidence so far.
+Submit inline telemetry, [incident files](artifacts.md) or a demo alert through the REST API. Offline mode returns observations. OpenAI and Groq modes let the model choose each query based on the evidence so far.
 
 ## Run locally
 
@@ -32,7 +32,7 @@ curl -X POST http://127.0.0.1:8000/incidents -H 'Content-Type: application/json'
 curl http://127.0.0.1:8000/incidents/REPLACE_WITH_RETURNED_ID
 ```
 
-Choose `checkout`, `auth`, `worker`, `catalog`, `gateway`, `proxy`, `export`, `search` or `unknown` (normal signals). Service selects a fixed sandbox. Offline rules use telemetry only. The description becomes the report summary and informs planning in both online modes.
+Choose `checkout`, `auth`, `worker`, `catalog`, `gateway`, `proxy`, `export`, `search` or `unknown` (normal signals). When both `telemetry` and `artifacts` are omitted, the service selects a demo. Offline mode collects observations and abstains. The description becomes the report summary and informs planning in both online modes.
 
 ## Provider setup
 
@@ -52,7 +52,7 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 
 - **Plan** — Select a source based on evidence gaps. Skip searches already covered by a broader substring query.
 - **Collect** — Store evidence by reference and record the query purpose in `calls[].rationale`.
-- **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. An online diagnosis needs support from two sources including current logs, metrics or traces.
+- **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator counts distinct attachment IDs even if their contents match.
 - **Replan** — Pass review feedback and candidate updates back to the planner. Return a null cause if the investigation stalls or evidence remains insufficient.
 - **Inspect** — Read `reviews` for proposals, competing hypotheses, verdicts and follow-up recommendations. Existing reports can omit the new fields.
 
@@ -62,7 +62,7 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 | 12 LLM calls | Planner, evaluator and format repairs combined |
 | 24,000 tokens | Soft limit on reported input and output across the investigation |
 | 700 completion tokens | Output cap for each individual request |
-| 30 seconds | Async investigation deadline |
+| 30 seconds | Investigation loop after file parsing and indexing |
 
 Edit `token_budget` and `completion_tokens` in [config.json](../pagerzero/config.json) and restart the process. For Docker, rebuild the image or mount the file at `/app/pagerzero/config.json`. A zero investigation budget disables provider calls.
 

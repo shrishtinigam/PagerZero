@@ -2,7 +2,7 @@
 
 ## Ingestion
 
-POST /incidents accepts inline batches. Omit telemetry to select a bundled demo by service. Supplied data always takes precedence.
+POST /incidents accepts inline batches. Omit both `telemetry` and [artifacts](artifacts.md) to select a bundled demo by service. Supplied data always takes precedence.
 
 ```json
 {
@@ -26,7 +26,7 @@ POST /incidents accepts inline batches. Omit telemetry to select a bundled demo 
 
 - Each batch supplies an array of JSON objects or text with format json, jsonl or csv. The API never opens user-supplied paths. Use Python streams for large files.
 - Map canonical keys to source column names using fields. Use default_service when missing. Extra keys and nested objects remain in the parsed row. CSV cells remain strings. Source order determines record IDs.
-- Timestamps accept timezone-aware ISO 8601 or epoch values with timestamp_unit of s, ms, us or ns. Optional start_time (inclusive) and end_time (exclusive) scope timestamped records. Undated records stay outside an explicit range. Alert time splits comparisons. Without one, cross-window tools are unavailable.
+- Timestamps accept timezone-aware ISO 8601 or epoch values with timestamp_unit of s, ms, us or ns. Optional start_time (inclusive) and end_time (exclusive) scope timestamped records. Undated records stay outside an explicit range. Discovery can still include field names from excluded rows. Filter sensitive columns before submission. Alert time splits comparisons. Without one, cross-window tools are unavailable.
 - Python callers can use Submission.model_validate(payload) and await investigate_submission(submission) from pagerzero.dataset. Online mode can expose retrieved data including raw fields to the provider. Use approved, sanitized telemetry only.
 
 | Source | Canonical keys |
@@ -78,7 +78,7 @@ The RE2-OB adapter reads `simple_metrics.csv` when present, otherwise `metrics.c
 | filter_attributes | source/key=value | Top-level or attributes scalar matches |
 | get_deployments, search_historical_incidents | Literal filter | Matching events |
 | list_metrics | Optional service and metric | Names, units and counts |
-| list_services | Optional offset | Up to 50 distinct names across signals |
+| list_services (Python helper) | Optional offset | Up to 50 distinct names across signals |
 | rank_anomalies | Optional service and metric | Series ordered by relative mean shift |
 | compare_metrics | Optional service and metric | Means and counts on each side of the split |
 | summarize_errors | Service, window | Counts of identical error, fatal or critical messages and a sample ID |
@@ -111,6 +111,6 @@ For other data, construct `TelemetryIndex` with a case ID, split time and iterab
 
 Python callers can pass the index to `investigate(incident, telemetry=index)` with the case ID as `incident.service`. The API uses the same graph. Offline mode collects summaries and abstains. Online planning receives service names and can request available tools under the existing budgets. Only use approved data with external providers.
 
-Evidence pages contain up to five rows of 400 characters each. Advance offset by five for another page. Log context always centers on the anchor. Use inspect_record for full text in pages.
+By default, evidence pages contain up to five rows of 400 characters each. Advance offset by five for another page. Log context always centers on the anchor. Use inspect_record for full text in pages.
 
 The temporary index retains parsed originals for the investigation only. Call index.raw_record(source, row_number) locally for the whole row. The stored report contains collected evidence. Retain source files for later inspection.
