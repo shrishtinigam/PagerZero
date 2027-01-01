@@ -17,9 +17,11 @@ from openai import (
     RateLimitError,
 )
 
+from . import config
 from .analysis import TelemetryIndex
 from .inference import Budget, Exhausted
 from .models import (
+    ArtifactOrigin,
     Assessment,
     Call,
     Decision,
@@ -51,10 +53,10 @@ async def investigate(
     incident: Incident,
     *,
     telemetry: TelemetryIndex,
-    limit: int = 6,
-    seconds: float = 30,
-    llm_limit: int = 12,
-    token_limit: int = 24000,
+    limit: int = config.TOOL_CALLS,
+    seconds: float = config.TIMEOUT_SECONDS,
+    llm_limit: int = config.LLM_CALLS,
+    token_limit: int = config.TOKEN_BUDGET,
 ) -> Report:
     """Investigate an alert within a bounded tool and time budget.
 
@@ -93,6 +95,7 @@ async def investigate(
     }
     client = None
     discovery = {}
+    inventory = {}
 
     async def plan(state: State) -> dict:
         """Choose the next query or validate a final diagnosis.
@@ -105,7 +108,9 @@ async def investigate(
         """
         remaining = limit - len(state["calls"])
         if client is None:
-            decision = offline(state["calls"], telemetry.tools)
+            decision = offline(
+                state["calls"], telemetry.tools, tuple(telemetry.artifacts.files)
+            )
         else:
             decision = await online(
                 client,
@@ -119,7 +124,7 @@ async def investigate(
                 reviews=state["reviews"],
                 feedback=state["feedback"],
                 tools=telemetry.tools,
-                discovery=discovery,
+                discovery=discovery if not state["calls"] else inventory,
             )
         if decision is None:
             return {"stop": "invalid_response"}
@@ -142,7 +147,7 @@ async def investigate(
                     query.tool.value == "search_logs"
                     and c.query.tool == query.tool
                     and query.offset == 0
-                    and len(c.refs) < 5
+                    and len(c.refs) < config.PAGE_SIZE
                     and c.query.term.casefold() in query.term.casefold()
                     and c.query.model_copy(update={"term": query.term}) == query
                 )
@@ -154,7 +159,7 @@ async def investigate(
                     stalls=state["stalls"] + 1,
                     feedback="Query already covered. Choose a different source or broader filter.",
                 )
-                if state["stalls"]:
+                if state["stalls"] + 1 >= config.STALL_LIMIT:
                     update.update(stop="inconclusive", reason="stalled")
         return update
 
@@ -232,7 +237,7 @@ async def investigate(
             if not stalls
             else "No new evidence. Try a different source or broader query.",
         }
-        if stalls >= 2:
+        if stalls >= config.STALL_LIMIT:
             update.update(stop="inconclusive", reason="stalled")
         return update
 
@@ -267,10 +272,24 @@ async def investigate(
                         timeout=seconds,
                     )
             if client is not None:
-                discovery = await asyncio.to_thread(telemetry.discover_telemetry)
+                discovery = await asyncio.to_thread(telemetry.first_view)
+                inventory = {
+                    k: v
+                    for k, v in discovery.items()
+                    if k not in ("artifacts", "record_samples")
+                }
+                if telemetry.artifacts.files:
+                    inventory["artifacts"] = telemetry.artifacts.inventory(
+                        preview=False
+                    )
             if not snapshot["stop"]:
                 async for state in workflow.astream(
-                    snapshot, {"recursion_limit": 5 * limit + 10}, stream_mode="values"
+                    snapshot,
+                    {
+                        "recursion_limit": config.GRAPH_STEPS_PER_TOOL * limit
+                        + config.GRAPH_EXTRA_STEPS
+                    },
+                    stream_mode="values",
                 ):
                     snapshot = state
     except Exhausted as exc:
@@ -307,8 +326,16 @@ async def investigate(
             if stop == "inconclusive" and snapshot["reviews"]
             else "Review the trace and collect additional evidence.",
         )
+    split_known = (
+        budget.tokens == budget.prompt_tokens + budget.completion_tokens
+        and budget.tokens > 0
+    )
     return Report(
         id=str(uuid4()),
+        artifacts={
+            f.id: ArtifactOrigin(name=f.name, size=f.size, sha256=f.sha256)
+            for f in telemetry.artifacts.files.values()
+        },
         service=incident.service,
         summary=incident.description,
         mode=mode,
@@ -318,6 +345,9 @@ async def investigate(
         calls=snapshot["calls"],
         hypotheses=snapshot["hypotheses"],
         tokens=budget.tokens,
+        prompt_tokens=budget.prompt_tokens if split_known else None,
+        completion_tokens=budget.completion_tokens if split_known else None,
+        truncated_completions=budget.truncated,
         llm_calls=budget.calls,
         reviews=snapshot["reviews"],
         termination_reason=snapshot["reason"] or stop,

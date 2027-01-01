@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import config
+from .artifacts import ArtifactStore, Attachment
 from .ingestion import Mapping, Row, normalize
 from .telemetry import Evidence, Source
 
@@ -43,6 +45,8 @@ class Span(NamedTuple):
 
 
 class Tool(StrEnum):
+    list_artifacts = "list_artifacts"
+    read_artifact = "read_artifact"
     rank_anomalies = "rank_anomalies"
     compare_metrics = "compare_metrics"
     summarize_errors = "summarize_errors"
@@ -59,6 +63,8 @@ class Tool(StrEnum):
 
     @property
     def source(self) -> Source | None:
+        if self in (Tool.read_artifact, Tool.list_artifacts):
+            return Source.artifacts
         if self in (Tool.inspect_record, Tool.filter_attributes):
             return None
         if self == Tool.get_deployments:
@@ -79,11 +85,11 @@ class AnalysisQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     tool: Tool
-    service: str = Field(max_length=128)
-    term: str = Field(max_length=160)
-    level: str = Field(max_length=32)
+    service: str = Field(max_length=config.SERVICE_CHARS)
+    term: str = Field(max_length=config.TERM_CHARS)
+    level: str = Field(max_length=config.SEVERITY_CHARS)
     window: Literal["all", "before", "after"]
-    offset: int = Field(ge=0, le=2**31 - 1)
+    offset: int = Field(ge=0, le=config.MAX_OFFSET)
 
     @model_validator(mode="before")
     @classmethod
@@ -103,6 +109,14 @@ class AnalysisQuery(BaseModel):
     @model_validator(mode="after")
     def check_filters(self) -> Self:
         """Reject filters that would silently change the meaning of a query."""
+        if self.tool == Tool.list_artifacts and (self.service or self.term):
+            raise ValueError("list_artifacts takes only an offset")
+        if self.tool == Tool.read_artifact and (
+            self.service
+            or not self.term.startswith("A")
+            or not self.term[1:].isdecimal()
+        ):
+            raise ValueError("Use an artifact ID in term")
         if self.level and self.tool != Tool.search_logs:
             raise ValueError("Only search_logs accepts a severity")
         if self.window != "all" and self.tool not in (
@@ -156,6 +170,7 @@ class TelemetryIndex:
         start: float | None = None,
         end: float | None = None,
         *,
+        artifacts: Iterable[Attachment | Path] = (),
         metrics: Iterable[Metric] = (),
         logs: Iterable[Log] = (),
         spans: Iterable[Span] = (),
@@ -171,6 +186,9 @@ class TelemetryIndex:
         self._directory = TemporaryDirectory()
         self.path = Path(self._directory.name) / "events.db"
         try:
+            self.artifacts = ArtifactStore(self.path.parent)
+            for artifact in artifacts:
+                self.artifacts.add(artifact)
             with closing(sqlite3.connect(self.path)) as db:
                 db.executescript("""
                 CREATE TABLE originals(source TEXT,id INTEGER,service TEXT,ts REAL,record TEXT,PRIMARY KEY(source,id));
@@ -217,6 +235,7 @@ class TelemetryIndex:
                 CREATE INDEX trace_time ON spans(trace,ts);
                 CREATE INDEX span_service ON spans(service,ts);
                 """)
+                counts[Source.artifacts] = len(self.artifacts.files)
                 self.sources = tuple(src for src in Source if counts.get(src))
                 if not self.sources:
                     raise ValueError("No telemetry")
@@ -230,7 +249,11 @@ class TelemetryIndex:
 
     def _capabilities(self, db: sqlite3.Connection) -> tuple[Tool, ...]:
         """Expose operations only when their required columns have values."""
-        tools = [Tool.inspect_record, Tool.filter_attributes]
+        tools = []
+        if self.artifacts.files:
+            tools.extend([Tool.read_artifact, Tool.list_artifacts])
+        if any(src != Source.artifacts for src in self.sources):
+            tools.extend([Tool.inspect_record, Tool.filter_attributes])
         if Source.logs in self.sources:
             tools.append(Tool.search_logs)
             if db.execute("SELECT 1 FROM logs WHERE level!='' LIMIT 1").fetchone():
@@ -261,14 +284,72 @@ class TelemetryIndex:
         """Return bounded metadata rather than example records."""
         with closing(self._connect()) as db:
             fields = db.execute(
-                "SELECT source,name FROM fields ORDER BY source,name LIMIT 50 OFFSET ?",
-                (offset,),
+                "SELECT source,name FROM fields ORDER BY source,name LIMIT ? OFFSET ?",
+                (config.DISCOVERY_PAGE_SIZE, offset),
             )
             return {
                 "services": self.list_services(offset),
                 "split": self.split,
                 "fields": [f"{s}/{k}" for s, k in fields],
             }
+
+    def first_view(self) -> dict:
+        """Show files and in-window mapped records without expanding entire tables."""
+        view = self.discover_telemetry()
+        for key in ("fields", "services"):
+            while (
+                view[key]
+                and len(json.dumps(view[key], ensure_ascii=False).encode())
+                > config.DISCOVERY_KEY_BYTES
+            ):
+                view[key].pop()
+                view[key + "_truncated"] = True
+        if self.artifacts.files:
+            view["artifacts"] = self.artifacts.inventory()
+            view["artifact_count"] = len(self.artifacts.files)
+        summaries = {}
+        with closing(self._connect()) as db:
+            for src, count in db.execute(
+                "SELECT source,count(*) FROM raw GROUP BY source"
+            ):
+                summary = {"rows": count}
+                summaries[src] = summary
+                for side, direction in (("first", "ASC"), ("last", "DESC")):
+                    if side == "last" and count <= config.SAMPLE_ROWS:
+                        break
+                    records = db.execute(
+                        f"SELECT id,substr(record,1,?) FROM raw WHERE source=? ORDER BY id {direction} LIMIT ?",
+                        (
+                            config.SAMPLE_CHARS + 1,
+                            src,
+                            min(
+                                config.SAMPLE_ROWS,
+                                count
+                                if side == "first"
+                                else count - config.SAMPLE_ROWS,
+                            ),
+                        ),
+                    )
+                    summary[side] = {
+                        f"{src}/{i}": text[: config.SAMPLE_CHARS] + "…"
+                        if len(text) > config.SAMPLE_CHARS
+                        else json.loads(text)
+                        for i, text in records
+                    }
+        if summaries:
+            # Bound the combined prompt even when many mapped sources are present.
+            view["record_samples"] = summaries
+            for keep in config.MAPPED_PREVIEW_STEPS:
+                if (
+                    len(json.dumps(view, ensure_ascii=False).encode())
+                    <= config.DISCOVERY_BYTES
+                ):
+                    break
+                for summary in summaries.values():
+                    for side in ("first", "last"):
+                        if side in summary:
+                            summary[side] = dict(list(summary[side].items())[:keep])
+        return view
 
     def raw_record(self, source: Source, record_id: int) -> Row:
         """Return the complete original object, independent of model page limits."""
@@ -295,31 +376,54 @@ class TelemetryIndex:
         return sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
 
     def list_services(self, offset: int = 0) -> list[str]:
-        """Return up to 50 distinct service names across the three signals."""
+        """Return a page of distinct service names across the three signals."""
         with closing(self._connect()) as db:
             return [
                 r[0]
                 for r in db.execute(
                     """SELECT service FROM metrics WHERE service!='' UNION SELECT service FROM raw WHERE service!=''
-                ORDER BY service LIMIT 50 OFFSET ?""",
-                    (offset,),
+                ORDER BY service LIMIT ? OFFSET ?""",
+                    (config.DISCOVERY_PAGE_SIZE, offset),
                 )
             ]
 
     def search(self, query: AnalysisQuery) -> list[Evidence]:
-        """Return at most five observations with stable incident-local citations."""
+        """Return one page of observations with stable incident-local citations."""
         if (
             query.source not in self.sources
             or query.tool not in self.tools
             or (self.split is None and query.window != "all")
         ):
             return []
+        if query.tool == Tool.list_artifacts:
+            result = []
+            for n in range(query.offset + 1, query.offset + 1 + config.PAGE_SIZE):
+                item = self.artifacts.files.get(f"A{n}")
+                if item is None:
+                    break
+                result.append(
+                    Evidence(
+                        ref=f"{self.service}/artifacts/catalog-{n}",
+                        text=f"{item.id} {item.format} ({item.size} bytes) {item.name}",
+                    )
+                )
+            return result
+        if query.tool == Tool.read_artifact:
+            file = self.artifacts.files.get(query.term)
+            if file is None:
+                return []
+            return [
+                Evidence(ref=f"{self.service}/artifacts/{key}", text=text)
+                for key, text in file.read(query.offset)
+            ]
         with closing(self._connect()) as db:
             rows = getattr(self, query.tool.value)(db, query)
             return [
                 Evidence(
                     ref=f"{self.service}/{query.source}/{key}",
-                    text=text if len(text) <= 400 else text[:397] + "...",
+                    text=text
+                    if len(text) <= config.PAGE_CHARS
+                    else text[: config.PAGE_CHARS - 3] + "...",
                 )
                 for key, text in rows
             ]
@@ -335,9 +439,12 @@ class TelemetryIndex:
         if not row:
             return []
         return [
-            (f"raw-{key}-{i}", row[0][400 * i : 400 * (i + 1)])
-            for i in range(q.offset, q.offset + 5)
-            if 400 * i < len(row[0])
+            (
+                f"raw-{key}-{i}",
+                row[0][config.PAGE_CHARS * i : config.PAGE_CHARS * (i + 1)],
+            )
+            for i in range(q.offset, q.offset + config.PAGE_SIZE)
+            if config.PAGE_CHARS * i < len(row[0])
         ]
 
     def filter_attributes(
@@ -349,12 +456,13 @@ class TelemetryIndex:
             """SELECT id FROM raw WHERE source=:source AND (:svc='' OR service=:svc)
             AND (EXISTS(SELECT 1 FROM json_each(record) WHERE key=:key AND CAST(value AS TEXT)=:value)
             OR EXISTS(SELECT 1 FROM json_each(record,'$.attributes') WHERE key=:key AND CAST(value AS TEXT)=:value))
-            ORDER BY id LIMIT 5 OFFSET :offset""",
+            ORDER BY id LIMIT :page_size OFFSET :offset""",
             {
                 "source": q.source,
                 "svc": q.service,
                 "key": key,
                 "value": value,
+                "page_size": config.PAGE_SIZE,
                 "offset": q.offset,
             },
         )
@@ -369,8 +477,8 @@ class TelemetryIndex:
         rows = db.execute(
             """SELECT service,name,unit,kind,min(raw_id),count(*) FROM metrics
             WHERE (?='' OR service=?) AND (?='' OR name=?) GROUP BY service,name,unit,kind
-            ORDER BY service,name,unit,kind LIMIT 5 OFFSET ?""",
-            (q.service, q.service, q.term, q.term, q.offset),
+            ORDER BY service,name,unit,kind LIMIT ? OFFSET ?""",
+            (q.service, q.service, q.term, q.term, config.PAGE_SIZE, q.offset),
         )
         return [
             (
@@ -385,8 +493,8 @@ class TelemetryIndex:
     ) -> list[tuple[str, str]]:
         rows = db.execute(
             """SELECT id,ts,service,message FROM events WHERE source=? AND (?='' OR service=?)
-            AND instr(lower(message),lower(?))>0 ORDER BY id LIMIT 5 OFFSET ?""",
-            (q.source, q.service, q.service, q.term, q.offset),
+            AND instr(lower(message),lower(?))>0 ORDER BY id LIMIT ? OFFSET ?""",
+            (q.source, q.service, q.service, q.term, config.PAGE_SIZE, q.offset),
         )
         return [(str(i), f"{_time(t)} {s} {message}") for i, t, s, message in rows]
 
@@ -419,9 +527,15 @@ class TelemetryIndex:
                 GROUP BY service,name,unit)
             SELECT *,coalesce(abs(post-pre)/max(abs(pre),abs(post)),0) AS shift
             FROM stats WHERE pre IS NOT NULL AND post IS NOT NULL
-            ORDER BY {order} service,name LIMIT 5 OFFSET :offset
+            ORDER BY {order} service,name LIMIT :page_size OFFSET :offset
         """,
-            {"split": self.split, "svc": q.service, "name": q.term, "offset": q.offset},
+            {
+                "split": self.split,
+                "svc": q.service,
+                "name": q.term,
+                "page_size": config.PAGE_SIZE,
+                "offset": q.offset,
+            },
         )
         return [
             (
@@ -447,12 +561,13 @@ class TelemetryIndex:
             db.execute(
                 f"""SELECT * FROM logs WHERE {self._window(q)}
             AND (:svc='' OR service=:svc) AND (:level='' OR level=:level COLLATE NOCASE)
-            AND instr(lower(message),lower(:term))>0 ORDER BY ts,rowid LIMIT 5 OFFSET :offset""",
+            AND instr(lower(message),lower(:term))>0 ORDER BY ts,rowid LIMIT :page_size OFFSET :offset""",
                 {
                     "split": self.split,
                     "svc": q.service,
                     "level": q.level,
                     "term": q.term,
+                    "page_size": config.PAGE_SIZE,
                     "offset": q.offset,
                 },
             )
@@ -461,7 +576,7 @@ class TelemetryIndex:
     def get_surrounding_logs(
         self, db: sqlite3.Connection, q: AnalysisQuery
     ) -> list[tuple[str, str]]:
-        """Show the anchor and up to two neighbors per side in the same service."""
+        """Show the anchor and nearby records per side in the same service."""
         anchor = db.execute(
             "SELECT * FROM logs WHERE rowid=? AND (?='' OR service=?)",
             (q.term, q.service, q.service),
@@ -473,8 +588,8 @@ class TelemetryIndex:
         def neighbors(op: str, order: str) -> list[tuple]:
             return db.execute(
                 f"""SELECT * FROM logs WHERE service=? AND (ts,rowid){op}(?,?)
-                ORDER BY ts {order},rowid {order} LIMIT 2""",
-                (s, t, i),
+                ORDER BY ts {order},rowid {order} LIMIT ?""",
+                (s, t, i, config.LOG_NEIGHBORS),
             ).fetchall()
 
         return self._logs(
@@ -489,8 +604,13 @@ class TelemetryIndex:
             f"""SELECT service,message,count(*),min(rowid) FROM logs
             WHERE {self._window(q)} AND (:svc='' OR service=:svc)
             AND lower(level) IN ('error','critical','fatal')
-            GROUP BY service,message ORDER BY count(*) DESC,service,message LIMIT 5 OFFSET :offset""",
-            {"split": self.split, "svc": q.service, "offset": q.offset},
+            GROUP BY service,message ORDER BY count(*) DESC,service,message LIMIT :page_size OFFSET :offset""",
+            {
+                "split": self.split,
+                "svc": q.service,
+                "page_size": config.PAGE_SIZE,
+                "offset": q.offset,
+            },
         )
         return [
             (f"errors-{q.window}-{i}", f"{s} {q.window} count={n} log_id={i} {msg}")
@@ -521,7 +641,7 @@ class TelemetryIndex:
                     f"{s} {period} operation={q.term or '*'} n={len(values)} p50_ms={_percentile(values, 0.5):.6g} p95_ms={_percentile(values, 0.95):.6g} slowest_trace={trace}",
                 )
             )
-            if len(result) == 5:
+            if len(result) == config.PAGE_SIZE:
                 break
         return result
 
@@ -531,8 +651,8 @@ class TelemetryIndex:
         """Page through spans for one exact trace ID, including parent links."""
         rows = db.execute(
             """SELECT * FROM spans WHERE trace=? AND trace!=''
-            ORDER BY ts,rowid LIMIT 5 OFFSET ?""",
-            (q.term, q.offset),
+            ORDER BY ts,rowid LIMIT ? OFFSET ?""",
+            (q.term, config.PAGE_SIZE, q.offset),
         )
         return [
             (

@@ -36,7 +36,9 @@ class Mapping(BaseModel):
     """Map canonical names to source keys. Unmapped keys remain available."""
 
     model_config = ConfigDict(extra="forbid")
-    source: Source
+    source: Literal[
+        Source.logs, Source.metrics, Source.traces, Source.history, Source.deployments
+    ]
     fields: dict[str, str] = Field(default_factory=dict)
     timestamp_unit: Unit = "s"
     duration_unit: Unit = "ms"

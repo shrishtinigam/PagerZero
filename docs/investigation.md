@@ -45,6 +45,32 @@ Commit `7feee35` restricted references to observed IDs and tightened candidate v
 - Pass 3 reached the worker request budget and rejected invalid catalog citations.
 - Export, search and unknown correctly abstained in all three passes.
 
+## Paired Groq run, 2027-01-01
+
+One investigation per setting for each of nine synthetic fixtures, alternating which setting ran first. The model was `qwen/qwen3.8-27b`. Both arms used the same fixtures, prompts, tools, scorer and limits (6 queries, 12 requests, 24,000 tokens, 700 tokens per completion and 30 seconds per investigation).
+
+| Effort | Keyword or abstention | Trigger or abstention | Budget stops | Mean tools | Mean latency | Input tokens | Output tokens | Estimated USD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none | 7/9 | 7/9 | 1 | 4.44 | 6.73 s | 76,414 | 10,471 | 0.1030 |
+| low | 6/9 | 6/9 | 2 | 4.11 | 10.39 s | 79,119 | 24,569 | 0.1616 |
+
+| Case | none | low |
+|---|---|---|
+| checkout | Trigger match | Trigger match |
+| worker | Token budget | Stalled |
+| auth | Trigger match | Token budget |
+| gateway | Abstained | Token budget |
+| catalog | Trigger match | Trigger match |
+| proxy | Trigger match | Trigger match |
+| export | Correct abstention | Correct abstention |
+| search | Correct abstention | Correct abstention |
+| unknown | Correct abstention | Correct abstention |
+
+- Across both settings, the provider reported 0 length-truncated completions. A token budget stop means the next request could not fit under the conservative reservation or the provider reported an overrun. It can happen below 24,000 reported tokens.
+- The scorer checks specific phrases, citations on four change cases and expected abstentions. It misses factual errors. For example, checkout with `none` got the pool change right but dated it December 25 instead of December 26.
+- Estimates use [Groq pricing](https://console.groq.com/docs/models) of $0.80 per million input and $4.00 per million output tokens. One pair per case cannot establish a reliable ranking.
+- Reproduce with `python benchmark.py --compare-effort` in Groq mode with the default model. This runs 18 billable investigations and emits one JSON line per result.
+
 ## Reproduce
 
 - Run `python benchmark.py` in offline mode. For live runs set the provider in the ignored `.env` and use `python benchmark.py --pause 34`. Allow for model variability, cost and quota.

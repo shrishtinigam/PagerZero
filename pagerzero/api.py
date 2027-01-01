@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .dataset import Submission, investigate_submission
 from .models import Report
+from .pdf import DocumentError
 from .sandbox import samples
 
 app = FastAPI(title="PagerZero")
@@ -48,8 +49,8 @@ def database(report_id: str, report: Report | None = None) -> Report:
 
 @app.post("/incidents", status_code=201)
 async def create(incident: Submission) -> Report:
-    """Investigate inline telemetry or select a bundled demo by service."""
-    if incident.telemetry is None:
+    """Investigate inline files or telemetry or select a bundled demo by service."""
+    if incident.telemetry is None and incident.artifacts is None:
         demo = samples.get(incident.service)
         if demo is None:
             raise HTTPException(422, "Provide telemetry for this service")
@@ -63,9 +64,11 @@ async def create(incident: Submission) -> Report:
         )
     try:
         report = await investigate_submission(incident)
+    except DocumentError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except (ValueError, csv.Error) as exc:
         raise HTTPException(
-            422, "Invalid telemetry. Check mappings, values and time range."
+            422, "Invalid telemetry or artifact. Check mappings, values and time range."
         ) from exc
     return await run_in_threadpool(database, report.id, report)
 

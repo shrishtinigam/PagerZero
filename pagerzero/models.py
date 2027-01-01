@@ -4,11 +4,12 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import config
 from .analysis import AnalysisQuery
 from .providers import Mode
 from .telemetry import Evidence, Query, Source
 
-Text = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"\S")]
+Text = Annotated[str, Field(min_length=1, max_length=config.TEXT_CHARS, pattern=r"\S")]
 
 
 class Incident(BaseModel):
@@ -84,7 +85,9 @@ class Review(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     symptom: Text
-    candidates: list[Hypothesis] = Field(min_length=2, max_length=4)
+    candidates: list[Hypothesis] = Field(
+        min_length=config.MIN_HYPOTHESES, max_length=config.MAX_HYPOTHESES
+    )
     verdict: Literal["accept", "investigate", "inconclusive"]
     feedback: Text
     recommended: list[Source]
@@ -108,6 +111,14 @@ class Assessment(Review):
 
     proposal: Finding
     after_calls: int
+
+
+class ArtifactOrigin(BaseModel):
+    """Resolve a page citation against the original file after cleanup."""
+
+    name: str
+    size: int
+    sha256: str
 
 
 class Report(BaseModel):
@@ -137,4 +148,8 @@ class Report(BaseModel):
     tokens: int | None
     reviews: list[Assessment] = Field(default_factory=list)
     llm_calls: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    truncated_completions: int = 0
     termination_reason: str = ""
+    artifacts: dict[str, ArtifactOrigin] = Field(default_factory=dict)

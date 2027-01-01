@@ -4,10 +4,13 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import config
+
 
 class Source(StrEnum):
     """Identify a read-only data source."""
 
+    artifacts = "artifacts"
     logs = "logs"
     metrics = "metrics"
     deployments = "deployments"
@@ -20,7 +23,7 @@ class Query(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     source: Source
-    contains: str = Field(max_length=80)
+    contains: str = Field(max_length=config.LEGACY_FILTER_CHARS)
 
 
 class Evidence(BaseModel):

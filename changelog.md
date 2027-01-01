@@ -2,6 +2,9 @@
 
 ## 2027-01-01
 
+- [NEW] Attach text files and PDFs, browse the file inventory and cite evidence from individual files.
+- [NEW] Compare Qwen reasoning effort on paired synthetic incidents.
+- [UPDATE] Configure investigation limits and preview sizes in `pagerzero/config.py`.
 - [NEW] Submit mapped JSON, JSONL or CSV records and inspect original fields during investigation.
 - [BREAKING] Offline reports now return observations and a null diagnosis. New calls use typed tool arguments. Stored reports remain readable.
 

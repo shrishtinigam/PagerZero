@@ -48,4 +48,4 @@ python -m uvicorn pagerzero.api:app --reload
 
 [Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md) | [Telemetry tools](docs/telemetry.md#analysis-tools)
 
-[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion)
+[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion) | [Incident files and previews](docs/artifacts.md) | [Limits](pagerzero/config.py) | [Future ideas](docs/future-work.md)

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import os
 import re
 from statistics import mean
 
@@ -27,37 +28,80 @@ def supported(service: str, finding: Finding) -> bool:
     return relevant and label["reference"] in finding.references
 
 
+async def score(service: str) -> dict:
+    """Use the same scorer and trace fields for individual and paired runs."""
+    labels = cases[service][1]
+    report = await run_case(service)
+    finding = report.finding
+    valid = report.stop in ("completed", "inconclusive")
+    correct = valid and supported(service, finding)
+    item = {
+        "service": service,
+        "mode": report.mode,
+        "stop": report.stop,
+        "match": valid and matches(finding.probable_root_cause, labels),
+        "trigger_match": correct,
+        "premature": report.stop == "completed" and not correct,
+        "tools": [call.query.source.value for call in report.calls],
+        "operations": [call.query.tool.value for call in report.calls],
+        "queries": [call.query.model_dump(mode="json") for call in report.calls],
+        "tokens": report.tokens,
+        "prompt_tokens": report.prompt_tokens,
+        "completion_tokens": report.completion_tokens,
+        "truncated_completions": report.truncated_completions,
+        "latency_ms": round(report.latency_ms),
+        "reviews": [v.verdict for v in getattr(report, "reviews", [])],
+        "reason": getattr(report, "termination_reason", ""),
+        "cause": finding.probable_root_cause,
+        "refs": finding.references,
+        "llm_calls": getattr(report, "llm_calls", None),
+    }
+    if report.mode == "offline":
+        for key in ("match", "trigger_match", "premature"):
+            item.pop(key)
+    return item
+
+
+async def compare_effort(pause: float) -> None:
+    """Interleave two Groq runs per case, alternating the order across cases."""
+    from pagerzero.providers import PROVIDERS
+
+    model = PROVIDERS["groq"].default_model
+    if os.getenv("PAGERZERO_MODE") != "groq" or os.getenv(
+        "PAGERZERO_MODEL", ""
+    ).strip() not in ("", model):
+        raise ValueError("Select Groq with the default Qwen model for the comparison")
+    previous = os.getenv("PAGERZERO_REASONING_EFFORT")
+    try:
+        for index, service in enumerate(cases):
+            order = ("none", "low") if index % 2 == 0 else ("low", "none")
+            for effort in order:
+                os.environ["PAGERZERO_REASONING_EFFORT"] = effort
+                item = await score(service)
+                print(json.dumps(dict(item, model=model, effort=effort)), flush=True)
+                if item["stop"] in {
+                    "missing_credentials",
+                    "authentication_error",
+                    "rate_limited",
+                    "planner_error",
+                }:
+                    raise SystemExit("Provider unavailable; comparison stopped.")
+                if pause:
+                    await asyncio.sleep(pause)
+    finally:
+        if previous is None:
+            os.environ.pop("PAGERZERO_REASONING_EFFORT", None)
+        else:
+            os.environ["PAGERZERO_REASONING_EFFORT"] = previous
+
+
 async def run(pause: float) -> None:
     """Score each service once, counting execution errors as misses."""
     results = []
-    for service, (description, labels) in cases.items():
+    for service in cases:
         if results:
             await asyncio.sleep(pause)
-        report = await run_case(service)
-        finding = report.finding
-        valid = report.stop in ("completed", "inconclusive")
-        correct = valid and supported(service, finding)
-        item = {
-            "service": service,
-            "mode": report.mode,
-            "stop": report.stop,
-            "match": valid and matches(finding.probable_root_cause, labels),
-            "trigger_match": correct,
-            "premature": report.stop == "completed" and not correct,
-            "tools": [call.query.source.value for call in report.calls],
-            "operations": [call.query.tool.value for call in report.calls],
-            "queries": [call.query.model_dump(mode="json") for call in report.calls],
-            "tokens": report.tokens,
-            "latency_ms": round(report.latency_ms),
-            "reviews": [v.verdict for v in getattr(report, "reviews", [])],
-            "reason": getattr(report, "termination_reason", ""),
-            "cause": finding.probable_root_cause,
-            "refs": finding.references,
-            "llm_calls": getattr(report, "llm_calls", None),
-        }
-        if report.mode == "offline":
-            for key in ("match", "trigger_match", "premature"):
-                item.pop(key)
+        item = await score(service)
         results.append(item)
         print(json.dumps(item), flush=True)
     if results[0]["mode"] == "offline":
@@ -99,6 +143,11 @@ async def run(pause: float) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--pause", type=float, default=0)
+    parser.add_argument(
+        "--compare-effort",
+        action="store_true",
+        help="Run two live Groq investigations per synthetic case",
+    )
     args = parser.parse_args()
     load_dotenv(".env")
-    asyncio.run(run(args.pause))
+    asyncio.run(compare_effort(args.pause) if args.compare_effort else run(args.pause))
