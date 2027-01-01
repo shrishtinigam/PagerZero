@@ -66,7 +66,7 @@ async def investigate(
         limit: Maximum queries before the final planning turn.
         seconds: Async deadline for the investigation loop.
         llm_limit: Maximum provider requests including repairs and reviews.
-        token_limit: Input and output allowance shared by both nodes.
+        token_limit: Soft threshold for reported tokens across all model calls.
 
     Returns:
         A report with the trace and a null cause if no diagnosis was supported.
@@ -327,7 +327,8 @@ async def investigate(
             else "Review the trace and collect additional evidence.",
         )
     split_known = (
-        budget.tokens == budget.prompt_tokens + budget.completion_tokens
+        budget.usage_complete
+        and budget.tokens == budget.prompt_tokens + budget.completion_tokens
         and budget.tokens > 0
     )
     return Report(
@@ -344,7 +345,7 @@ async def investigate(
         evidence=snapshot["rows"],
         calls=snapshot["calls"],
         hypotheses=snapshot["hypotheses"],
-        tokens=budget.tokens,
+        tokens=budget.tokens if budget.usage_complete else None,
         prompt_tokens=budget.prompt_tokens if split_known else None,
         completion_tokens=budget.completion_tokens if split_known else None,
         truncated_completions=budget.truncated,

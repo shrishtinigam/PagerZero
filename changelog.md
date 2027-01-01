@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+- [UPDATE] Set token limits in `pagerzero/config.json`. Investigations now use reported token usage and keep the response that crosses the threshold.
 - [NEW] Attach text files and PDFs, browse the file inventory and cite evidence from individual files.
 - [NEW] Compare Qwen reasoning effort on paired synthetic incidents.
 - [UPDATE] Configure investigation limits and preview sizes in `pagerzero/config.py`.

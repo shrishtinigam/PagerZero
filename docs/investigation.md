@@ -66,10 +66,37 @@ One investigation per setting for each of nine synthetic fixtures, alternating w
 | search | Correct abstention | Correct abstention |
 | unknown | Correct abstention | Correct abstention |
 
-- Across both settings, the provider reported 0 length-truncated completions. A token budget stop means the next request could not fit under the conservative reservation or the provider reported an overrun. It can happen below 24,000 reported tokens.
+- Across both settings, the provider reported 0 length-truncated completions. This historical run used a byte-based reservation that could stop investigations below 24,000 reported tokens. See [current budget behavior](setup.md) before comparing later runs.
 - The scorer checks specific phrases, citations on four change cases and expected abstentions. It misses factual errors. For example, checkout with `none` got the pool change right but dated it December 25 instead of December 26.
 - Estimates use [Groq pricing](https://console.groq.com/docs/models) of $0.80 per million input and $4.00 per million output tokens. One pair per case cannot establish a reliable ranking.
 - Reproduce with `python benchmark.py --compare-effort` in Groq mode with the default model. This runs 18 billable investigations and emits one JSON line per result.
+
+## Groq rerun with provider-reported usage, 2027-01-01
+
+Repeated the paired run above using the same nine fixtures and model. The 24,000-token budget now checks reported usage before the next request. Each call still allows 700 output tokens. No live RCAEval data was sent.
+
+| Effort | Trigger or abstention | Diagnoses | Correct abstentions | Token stops | Mean tools | Mean seconds | Tokens | Est. USD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none | 6/9 | 4/6 | 2/3 | 0 | 4.00 | 6.23 | 68,228 | 0.0792 |
+| low | 6/9 | 4/6 | 2/3 | 0 | 4.11 | 13.31 | 107,156 | 0.1681 |
+
+| Case | none | low |
+|---|---|---|
+| checkout | Match | Match |
+| worker | Match | Match |
+| auth | Match | Match |
+| gateway | insufficient evidence | Match |
+| catalog | Match | stalled |
+| proxy | invalid response | stalled |
+| export | 12-call limit | Unsupported diagnosis |
+| search | Correct abstention | Correct abstention |
+| unknown | Correct abstention | Correct abstention |
+
+Both settings saw all 12 telemetry rows in the initial preview for each case. The run tests diagnosis on small inputs. It does not establish large-file retrieval quality or isolate the effect of budget accounting. Each setting ran once per case. The scorer can accept unsupported details, such as the assertion in the low-effort auth response that validators skipped a JWKS refresh. The evidence shows a key change and rejection, but does not directly record a refresh failure.
+
+- The earlier run had three token stops. This run had none, and no case reached 24,000 reported tokens. The provider reported zero length-truncated completions. The proxy failure under `none` was an invalid model response. Its exact validation error was not logged.
+- Export under `low` claimed a separate full spool volume despite no volume-level telemetry. This is a false positive on an expected abstention.
+- Usage for `none` was 60 calls, 60,530 input tokens and 7,698 output tokens. Usage for `low` was 69 calls, 81,422 input tokens and 25,734 output tokens. Estimates use the [Groq rates](https://console.groq.com/docs/models) above.
 
 ## Reproduce
 

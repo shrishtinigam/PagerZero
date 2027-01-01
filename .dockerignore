@@ -2,6 +2,7 @@
 !requirements.txt
 !requirements-dev.txt
 !pagerzero/*.py
+!pagerzero/config.json
 !fixtures/synthetic/*.json
 !tests/*.py
 !benchmark.py

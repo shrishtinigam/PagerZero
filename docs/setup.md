@@ -60,10 +60,15 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 |---|---|
 | 6 queries | Executed searches |
 | 12 LLM calls | Planner, evaluator and format repairs combined |
-| 24,000 tokens | Reserve estimated input bytes plus framing and up to 700 completion tokens per call. Settle against reported usage when available. |
+| 24,000 tokens | Soft limit on reported input and output across the investigation |
+| 700 completion tokens | Output cap for each individual request |
 | 30 seconds | Async investigation deadline |
 
-`stop=limit` identifies budget exhaustion through `termination_reason`. Timeouts and provider errors retain their existing stop codes. Missing usage keeps the reservation and sets reported tokens to null. Actual provider charges may differ from token estimates.
+Edit `token_budget` and `completion_tokens` in [config.json](../pagerzero/config.json) and restart the process. For Docker, rebuild the image or mount the file at `/app/pagerzero/config.json`. A zero investigation budget disables provider calls.
+
+PagerZero counts provider usage for planner, verifier and repair responses before parsing their content. It uses `total_tokens` or the sum of reported prompt and completion counts. The response that reaches or exceeds the threshold is processed normally. A subsequent request stops with `stop=limit` and `termination_reason=tokens`. The last request can exceed the threshold by its entire input and output, so this is not a billing cap.
+
+A successful response without usable counts blocks subsequent inference with `usage_missing`. A provider JSON rejection still permits a bounded repair. Incomplete usage is reported as null. Timeouts and provider errors keep their existing stop codes.
 
 Offline mode runs available summaries and searches with zero provider calls. It returns an inconclusive finding. Older reports may contain diagnoses from retired signature rules.
 

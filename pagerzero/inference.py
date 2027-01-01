@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass
 
 from openai import AsyncOpenAI, BadRequestError
+from openai.types.completion_usage import CompletionUsage
 from pydantic import BaseModel
 
 from . import config
@@ -21,28 +22,39 @@ class Budget:
     max_calls: int = config.LLM_CALLS
     max_tokens: int = config.TOKEN_BUDGET
     calls: int = 0
-    tokens: int | None = 0
-    charged: int = 0
+    tokens: int = 0
+    usage_complete: bool = True
+    usage_missing: bool = False
     prompt_tokens: int = 0
     completion_tokens: int = 0
     truncated: int = 0
 
-    def reserve(self, messages: list, fmt: dict) -> int:
-        """Reserve a conservative input allowance and cap completion size."""
+    def start_call(self) -> None:
+        """Check prior usage only. The crossing response is still usable."""
+        if self.usage_missing:
+            raise Exhausted("usage_missing")
+        if self.tokens >= self.max_tokens:
+            raise Exhausted("tokens")
         if self.calls >= self.max_calls:
             raise Exhausted("llm_calls")
-        # Provider tokenizers differ. Reserve one token per serialized UTF-8
-        # byte plus framing, then settle against provider-reported usage.
-        size = (
-            len(json.dumps([messages, fmt], ensure_ascii=False).encode())
-            + config.MESSAGE_OVERHEAD
-        )
-        cap = min(config.COMPLETION_TOKENS, self.max_tokens - self.charged - size)
-        if cap < 1:
-            raise Exhausted("tokens")
         self.calls += 1
-        self.charged += size + cap
-        return cap
+
+    def record(self, usage: CompletionUsage | None) -> None:
+        """Count successful responses before parsing, including failed JSON attempts."""
+        prompt = getattr(usage, "prompt_tokens", None)
+        output = getattr(usage, "completion_tokens", None)
+        total = getattr(usage, "total_tokens", None)
+        has_split = all(type(n) is int and n >= 0 for n in (prompt, output))
+        if type(total) is not int or total <= 0:
+            total = prompt + output if has_split else 0
+        if not total:
+            self.usage_missing = True
+            self.usage_complete = False
+            return
+        self.tokens += total
+        if has_split:
+            self.prompt_tokens += prompt
+            self.completion_tokens += output
 
 
 async def complete[T: BaseModel](
@@ -73,33 +85,22 @@ async def complete[T: BaseModel](
         {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
     ]
     for attempt in range(config.FORMAT_REPAIRS + 1):
-        before = budget.charged
-        cap = budget.reserve(messages, fmt)
+        budget.start_call()
         try:
             response = await client.chat.completions.create(
                 **options,
-                max_completion_tokens=cap,
+                max_completion_tokens=config.COMPLETION_TOKENS,
                 response_format=fmt,
                 messages=messages,
             )
         except BadRequestError as exc:
             if exc.code != "json_validate_failed":
                 raise
-            budget.tokens = None
+            # A rejected request has no completion usage. Allow the bounded
+            # schema repair but do not publish a partial total as exact.
+            budget.usage_complete = False
         else:
-            used = getattr(getattr(response, "usage", None), "total_tokens", None)
-            if type(used) is int and used > 0:
-                budget.prompt_tokens += getattr(response.usage, "prompt_tokens", 0) or 0
-                budget.completion_tokens += (
-                    getattr(response.usage, "completion_tokens", 0) or 0
-                )
-                budget.charged = before + used
-                if budget.tokens is not None:
-                    budget.tokens += used
-                if budget.charged > budget.max_tokens:
-                    raise Exhausted("tokens")
-            else:
-                budget.tokens = None
+            budget.record(getattr(response, "usage", None))
             try:
                 choice = response.choices[0]
                 if choice.finish_reason == "length":

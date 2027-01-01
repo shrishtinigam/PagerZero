@@ -165,7 +165,7 @@ def test_empty_queries_stall(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "limits,reason", [({"llm_limit": 0}, "llm_calls"), ({"token_limit": 1}, "tokens")]
+    "limits,reason", [({"llm_limit": 0}, "llm_calls"), ({"token_limit": 0}, "tokens")]
 )
 def test_no_request_without_budget(monkeypatch, limits, reason):
     monkeypatch.setenv("PAGERZERO_MODE", "openai")
@@ -177,9 +177,36 @@ def test_no_request_without_budget(monkeypatch, limits, reason):
 
 def test_repair_cannot_exceed_budget():
     budget = Budget(1, 600)
-    assert 0 < budget.reserve([], {}) < 600
+    budget.start_call()
     with pytest.raises(Exhausted, match="llm_calls"):
-        budget.reserve([], {})
+        budget.start_call()
+
+
+def test_missing_usage_prevents_unmetered_followup():
+    budget = Budget()
+    budget.start_call()
+    budget.record(None)
+    assert not budget.usage_complete
+    with pytest.raises(Exhausted, match="usage_missing"):
+        budget.start_call()
+    assert budget.calls == 1
+
+
+def test_split_usage_fallback():
+    from openai.types.completion_usage import CompletionUsage
+
+    budget = Budget(max_tokens=24000)
+    budget.start_call()
+    budget.record(
+        CompletionUsage.model_construct(prompt_tokens=23000, completion_tokens=500)
+    )
+    budget.start_call()
+    budget.record(
+        CompletionUsage(prompt_tokens=5000, completion_tokens=300, total_tokens=5300)
+    )
+    assert budget.tokens == 28800
+    with pytest.raises(Exhausted, match="tokens"):
+        budget.start_call()
 
 
 def test_pre_review_report_still_loads(monkeypatch):
@@ -195,8 +222,17 @@ def test_pre_review_report_still_loads(monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["openai", "groq"])
-@pytest.mark.parametrize("max_calls", [3, 4])
-def test_real_sdk_review_budget(monkeypatch, mode, max_calls):
+@pytest.mark.parametrize(
+    "limits,expected_calls,reason",
+    [
+        ({"llm_limit": 3}, 3, "llm_calls"),
+        ({"token_limit": 150}, 3, "tokens"),
+        ({"token_limit": 149}, 3, "tokens"),
+        ({"token_limit": 151}, 4, None),
+        ({"token_limit": 200}, 4, None),
+    ],
+)
+def test_real_sdk_review_budget(monkeypatch, mode, limits, expected_calls, reason):
     import json
 
     import httpx
@@ -247,11 +283,11 @@ def test_real_sdk_review_budget(monkeypatch, mode, max_calls):
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    result = asyncio.run(investigate_submission(alert, llm_limit=max_calls))
-    assert requests == ["decision", "decision", "decision", "review"][:max_calls]
-    assert result.llm_calls == max_calls and result.tokens == 50 * max_calls
-    if max_calls == 3:
-        assert result.stop == "limit" and result.termination_reason == "llm_calls"
+    result = asyncio.run(investigate_submission(alert, **limits))
+    assert requests == ["decision", "decision", "decision", "review"][:expected_calls]
+    assert result.llm_calls == expected_calls and result.tokens == 50 * expected_calls
+    if reason:
+        assert result.stop == "limit" and result.termination_reason == reason
         assert result.finding.probable_root_cause is None
     else:
         assert result.stop == "completed"

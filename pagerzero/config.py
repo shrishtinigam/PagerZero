@@ -4,13 +4,29 @@ There is no attachment-count or source-file byte cap. Preview sizes bound
 what goes into model requests. Retrieval operates on the full snapshots.
 """
 
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TokenLimits(BaseModel):
+    """Soft investigation threshold and per-request output cap."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    token_budget: int = Field(ge=0)
+    completion_tokens: int = Field(gt=0)
+
+
+_limits = TokenLimits.model_validate_json(
+    Path(__file__).with_name("config.json").read_bytes()
+)
+TOKEN_BUDGET = _limits.token_budget
+COMPLETION_TOKENS = _limits.completion_tokens
+
 # Shared investigation budgets (also overridable per investigate() call).
 TOOL_CALLS = 6
 TIMEOUT_SECONDS = 30
 LLM_CALLS = 12
-TOKEN_BUDGET = 24_000
-COMPLETION_TOKENS = 700
-MESSAGE_OVERHEAD = 128
 FORMAT_REPAIRS = 1
 STALL_LIMIT = 2
 GRAPH_STEPS_PER_TOOL = 5

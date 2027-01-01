@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 
+from pagerzero import config
 from pagerzero.dataset import investigate_submission as investigate
 from pagerzero.sandbox import samples
 
@@ -145,3 +146,47 @@ def test_final_turn_requires_finding():
     props = fmt["properties"]
     assert props["query"] == {"type": "null"}
     assert props["finding"] == {"$ref": "#/$defs/Finding"}
+
+
+@pytest.mark.parametrize("limit, expected_requests", [(6, 1), (7, 1), (8, 2)])
+def test_usage_blocks_only_subsequent_repairs(
+    provider, monkeypatch, limit, expected_requests
+):
+    """A large prompt is allowed even when only one token remains."""
+    requests = []
+
+    async def send(self, request, **kwargs):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        assert payload["max_completion_tokens"] == config.COMPLETION_TOKENS
+        assert len(request.content) > limit
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "id": "test",
+                "model": "mock",
+                "object": "chat.completion",
+                "created": 1,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "{"},
+                    }
+                ],
+                "usage": {
+                    "total_tokens": 7,
+                    "prompt_tokens": 4,
+                    "completion_tokens": 3,
+                },
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    report = asyncio.run(investigate(alert, token_limit=limit))
+    assert len(requests) == report.llm_calls == expected_requests
+    assert report.tokens == 7 * expected_requests
+    assert report.stop == ("limit" if expected_requests == 1 else "invalid_response")
+    if expected_requests == 1:
+        assert report.termination_reason == "tokens"

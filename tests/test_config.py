@@ -4,6 +4,9 @@ import asyncio
 import json
 import os
 
+import pytest
+from pydantic import ValidationError
+
 import benchmark
 from pagerzero import config, planners
 from pagerzero.analysis import AnalysisQuery
@@ -49,3 +52,18 @@ def test_paired_order_and_scope(monkeypatch, capsys):
     assert [r["sent"] for r in rows] == ["none", "low", "low", "none"]
     assert all(r["sent"] == r["effort"] for r in rows)
     assert os.getenv("PAGERZERO_REASONING_EFFORT") == "medium"
+
+
+@pytest.mark.parametrize("invalid", [-1, True, 0.5, "24000", None])
+def test_budget_config_rejects_invalid_token_counts(invalid):
+    with pytest.raises(ValidationError):
+        config.TokenLimits.model_validate_json(
+            json.dumps({"token_budget": invalid, "completion_tokens": 700})
+        )
+
+
+def test_budget_config_allows_zero_to_disable_calls():
+    limits = config.TokenLimits.model_validate_json(
+        '{"token_budget":0,"completion_tokens":700}'
+    )
+    assert limits.token_budget == 0
