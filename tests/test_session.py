@@ -80,7 +80,17 @@ def test_verified_preview_only(online, monkeypatch, kind):
         ]
     calls = []
 
-    async def complete(client, provider, budget, model, prompt, context, schema):
+    async def complete(
+        client,
+        provider,
+        budget,
+        model,
+        prompt,
+        context,
+        schema,
+        *,
+        validation_context=None,
+    ):
         calls.append(model)
         observed = {r["ref"] for r in context["observations"]}
         assert set(refs) <= observed
@@ -129,7 +139,17 @@ def test_review_receives_concerns_without_notes_or_investigator_verdict(
     refs = ["auth/logs/raw-3-0", "auth/deployments/raw-2-0"]
     conflict = "auth/metrics/raw-1-0"
 
-    async def complete(client, provider, budget, model, prompt, context, schema):
+    async def complete(
+        client,
+        provider,
+        budget,
+        model,
+        prompt,
+        context,
+        schema,
+        *,
+        validation_context=None,
+    ):
         if model is Decision:
             decision = finding(refs)
             decision.notes = [

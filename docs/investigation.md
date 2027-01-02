@@ -36,6 +36,18 @@ On 2027-01-02, PR #7 at `1d201d2` scored 14/18 compared with 12/18 in the saved 
 - Export low assumed a separate full mount after rereading the same logs. Its first review correctly flagged the missing mount mapping. Both auth diagnoses identify rotation but make an unsupported claim about current JWKS state.
 - This is one paired pass. A trigger match can include other factual errors. Historical runs cannot isolate the effect of the new verifier.
 
+## Citation and candidate ID follow-up · 2027-01-02
+
+After moving citation and candidate ID checks into the bounded retry step, we repeated only the three `invalid_review` runs from the paired evaluation. All returned valid reports. Two matched the expected outcome.
+
+| Case | Effort | Result | Attempts | Tokens |
+|---|---|---|---:|---:|
+| Gateway | none | Matched certificate expiry after a conflicting acceptance was corrected. Feedback incorrectly dated expiry to 10:05, although the log already reported expiry at 10:02. | 3 | 4,973 |
+| Proxy | low | Matched certificate expiry. | 2 | 3,802 |
+| Export | none | Accepted local disk exhaustion without establishing which filesystem the utilization metric measured. Expected abstention. | 2 | 3,543 |
+
+Zero tool calls, 12,318 reported tokens, 5.51 s mean latency and $0.0181 estimated cost. The original ID and citation errors did not recur. Mocked tests cover recovery, repeated invalid replies and budget exhaustion for those errors. The reruns include new planner decisions and do not replace the full-run scores.
+
 ## Verifier follow-up · 2027-01-02
 
 We repeated only the three misses from the targeted replay once each on Groq `qwen/qwen3.8-27b` at `low`. All three passed the trigger or abstention check. The planner ran again, so this small sample cannot isolate the verifier change or estimate overall accuracy.

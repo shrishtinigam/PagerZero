@@ -3,7 +3,7 @@
 import json
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 from pydantic_core import PydanticCustomError
 
 from . import config
@@ -104,6 +104,19 @@ class Hypothesis(Support):
     claim: Text
 
 
+def _check_candidates(
+    primary_id: str, primary: Support, alternatives: list[Hypothesis]
+) -> None:
+    ids = [primary_id, *(h.id for h in alternatives)]
+    if len(set(ids)) != len(ids):
+        raise PydanticCustomError("duplicate_candidate_id", "Duplicate hypothesis IDs")
+    for candidate in (primary, *alternatives):
+        if set(candidate.supporting).intersection(candidate.contradicting):
+            raise PydanticCustomError(
+                "conflicting_citation", "A reference has both polarities for one claim"
+            )
+
+
 class Verdict(BaseModel):
     """Provider response about a single application-issued proposal ID."""
 
@@ -119,8 +132,18 @@ class Verdict(BaseModel):
     recommended: list[Source]
 
     @model_validator(mode="after")
-    def consistent_decision(self) -> Self:
+    def consistent_decision(self, info: ValidationInfo) -> Self:
         """Require the evidence assessment to explain the requested transition."""
+        _check_candidates(self.proposal_id, self.primary, self.alternatives)
+        allowed = (info.context or {}).get("allowed_refs")
+        if allowed is not None and any(
+            ref not in allowed
+            for candidate in (self.primary, *self.alternatives)
+            for ref in (*candidate.supporting, *candidate.contradicting)
+        ):
+            raise PydanticCustomError(
+                "unknown_citation", "Reference outside the supplied evidence"
+            )
         if self.verdict == "accept":
             if (
                 not self.primary.supporting
@@ -153,14 +176,8 @@ class Review(BaseModel):
     @model_validator(mode="after")
     def distinct_candidates(self) -> "Review":
         """Require unique candidate IDs and unambiguous evidence polarity."""
-        if len({c.id for c in self.candidates}) != len(self.candidates):
-            raise ValueError("Duplicate hypothesis IDs")
-        if any(
-            set(c.supporting).intersection(c.contradicting) for c in self.candidates
-        ):
-            raise ValueError(
-                "One reference cannot support and contradict the same claim"
-            )
+        primary, *alternatives = self.candidates
+        _check_candidates(primary.id, primary, alternatives)
         return self
 
 

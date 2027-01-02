@@ -52,6 +52,8 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 
 Inspect `inference_issues` in the report. Each entry identifies the planner or verifier, API call, attempt, error code, sanitized schema fields when available and retry outcome. A recovered attempt means a subsequent response parsed successfully. A diagnosis still needs evidence checks. Older reports default to an empty list.
 
+Verifier responses use the same retry allowance for malformed JSON and inconsistent assessments. Check `inference_issues` for `duplicate_candidate_id`, `conflicting_citation` (the same reference on both sides of one claim) or `unknown_citation` (a reference outside the supplied evidence). One retry is allowed by default, subject to the remaining budget. Repeated failures end with `invalid_response`. A stale proposal ID still fails the final evidence check.
+
 The repair request includes only schema guidance and safe validation categories. Rejected generations are inspected in memory when available. Raw provider errors, arbitrary field names and failed output text are excluded from these diagnostics. A provider rejection without usage can leave total tokens unknown.
 
 ## Investigation flow

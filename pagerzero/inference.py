@@ -112,6 +112,16 @@ def _provider_fields(body: object, model: type[BaseModel], schema: dict) -> list
     ]
 
 
+_VERIFIER_REPAIRS = {
+    "missing_gap": "What material question prevents acceptance? Put it in primary.questions or reassess the verdict against the evidence.",
+    "conflicting_accept": "Acceptance requires support, no competing supported cause and no unresolved primary questions or contradictions. Reassess without discarding objections.",
+    "source_conflict": "Recommend available sources only for investigate. Use [] for accept or inconclusive.",
+    "duplicate_candidate_id": "Keep proposal_id unchanged. Assign each alternative a unique ID distinct from proposal_id.",
+    "conflicting_citation": "For each claim, do not cite the same reference in both supporting and contradicting. Preserve material objections as questions.",
+    "unknown_citation": "Copy only exact citable references from observations. If support is missing, state the evidence gap.",
+}
+
+
 def _repair(issue: InferenceIssue) -> str:
     detail = ", ".join(issue.fields) or issue.code
     if issue.stage == "planner":
@@ -124,12 +134,7 @@ def _repair(issue: InferenceIssue) -> str:
             "Copy proposal_id exactly. Assess primary without status, id or claim. "
             "Use distinct alternative IDs and only supplied evidence refs."
         )
-        if issue.code == "missing_gap":
-            action = "What material question prevents acceptance? Put it in primary.questions or reassess the verdict against the evidence."
-        elif issue.code == "conflicting_accept":
-            action = "Acceptance requires support, no competing supported cause and no unresolved primary questions or contradictions. Reassess without discarding objections."
-        elif issue.code == "source_conflict":
-            action = "Recommend available sources only for investigate. Use [] for accept or inconclusive."
+        action = _VERIFIER_REPAIRS.get(issue.code, action)
     return f"Retry. Correct {detail}. {action} Return one concise JSON object with all required fields."
 
 
@@ -141,6 +146,8 @@ async def complete[T: BaseModel](
     prompt: str,
     context: dict,
     schema: dict,
+    *,
+    validation_context: dict | None = None,
 ) -> T | None:
     """Request one validated object with bounded format repairs."""
     options = completion_options(provider)
@@ -208,16 +215,12 @@ async def complete[T: BaseModel](
             else:
                 try:
                     result = model.model_validate_json(
-                        getattr(choice.message, "content", None) or ""
+                        getattr(choice.message, "content", None) or "",
+                        context=validation_context,
                     )
                 except ValidationError as exc:
                     kind = exc.errors(include_input=False)[0]["type"]
-                    code = (
-                        kind
-                        if kind
-                        in {"missing_gap", "conflicting_accept", "source_conflict"}
-                        else "validation_error"
-                    )
+                    code = kind if kind in _VERIFIER_REPAIRS else "validation_error"
                     fields = _fields(exc, schema)
                 else:
                     if previous:

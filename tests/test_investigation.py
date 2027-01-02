@@ -274,7 +274,17 @@ def test_inconsistent_acceptance_is_rejected(problem):
 
 
 @pytest.mark.parametrize("outcome", ["corrected", "repeated", "limit"])
-def test_unsupported_abstention_needs_clarification(monkeypatch, outcome):
+@pytest.mark.parametrize(
+    "problem,code,hint",
+    [
+        ("abstain", "missing_gap", "primary.questions"),
+        ("collision", "duplicate_candidate_id", "unique ID"),
+        ("duplicates", "duplicate_candidate_id", "unique ID"),
+        ("overlap", "conflicting_citation", "both supporting and contradicting"),
+        ("unknown", "unknown_citation", "exact citable references"),
+    ],
+)
+def test_verifier_clarification(monkeypatch, outcome, problem, code, hint):
     import json
 
     import httpx
@@ -283,9 +293,22 @@ def test_unsupported_abstention_needs_clarification(monkeypatch, outcome):
     monkeypatch.setenv("GROQ_API_KEY", "mock")
     refs = ["auth/logs/raw-3-0", "auth/deployments/raw-2-0"]
     accepted = assessment(*refs).model_dump(mode="json")
-    inconsistent = dict(
-        accepted, verdict="inconclusive", feedback="Supported without objections"
-    )
+    inconsistent = assessment(*refs).model_dump(mode="json")
+    alternative = inconsistent["alternatives"][0]
+    if problem == "abstain":
+        inconsistent.update(
+            verdict="inconclusive", feedback="Supported without objections"
+        )
+    elif problem == "collision":
+        alternative["id"] = inconsistent["proposal_id"]
+    elif problem == "duplicates":
+        inconsistent["alternatives"].append(
+            dict(alternative, claim="Other explanation")
+        )
+    elif problem == "overlap":
+        alternative.update(supporting=[refs[0]], contradicting=[refs[0]])
+    else:
+        alternative["contradicting"] = ["private-unknown-ref"]
     replies = iter(
         [
             propose(*refs).model_dump(mode="json"),
@@ -324,13 +347,17 @@ def test_unsupported_abstention_needs_clarification(monkeypatch, outcome):
         investigate_submission(alert, llm_limit=2 if outcome == "limit" else 3)
     )
     issue = result.inference_issues[0]
-    assert issue.code == "missing_gap" and issue.stage == "verifier"
+    assert issue.code == code and issue.stage == "verifier"
     assert result.tokens == 50 * len(requests)
     if outcome == "limit":
         assert len(requests) == 2 and result.stop == "limit"
     else:
         assert len(requests) == 3
-        assert "primary.questions" in requests[-1][-1]["content"]
+        assert hint in requests[-1][-1]["content"]
+        assert (
+            "private-unknown-ref"
+            not in requests[-1][-1]["content"] + result.model_dump_json()
+        )
         assert requests[-1][1] == requests[1][1]
     if outcome == "corrected":
         assert issue.outcome == "recovered" and result.stop == "completed"
@@ -552,6 +579,12 @@ def test_two_non_live_sources_cannot_establish_current_failure(monkeypatch):
         limit=2,
     )
     assert report.stop == "limit" and report.finding.probable_root_cause is None
+
+
+def test_same_reference_can_support_one_claim_and_contradict_another():
+    obj = assessment(logs, metric).model_dump()
+    obj["alternatives"][0]["contradicting"] = [metric]
+    Verdict.model_validate(obj, context={"allowed_refs": {logs, metric}})
 
 
 def test_wrong_or_overlapping_references_fail_validation():

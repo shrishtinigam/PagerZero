@@ -7,7 +7,7 @@
 - [NEW] The investigator can cite complete preview rows and pages directly. Reports show coverage, citations, sanitized inference errors and retry outcomes.
 - [UPDATE] SQLite reports may retain complete small inputs and notes after temporary files are deleted. Older reports remain readable.
 - [FIX] Bind reviews to the proposed cause, retain additional verified citations and block repeat reviews without new evidence.
-- [FIX] Clarify inconsistent verdicts within the retry budget. Keep verifier feedback out of remediation.
+- [FIX] Retry inconsistent verdicts, duplicate candidate IDs and invalid verifier citations within the existing budget. Keep verifier feedback out of remediation.
 - [FIX] Match planner instructions to tool arguments and recognize raw citations to the same labeled row in evaluation.
 
 ## 2027-01-01 - [Investigation data layer (#6)](https://github.com/shrishtinigam/PagerZero/pull/6)
