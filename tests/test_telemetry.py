@@ -7,12 +7,12 @@ import pytest
 from pydantic import ValidationError
 
 from evaluate import ground_truth
+from evaluation.fixtures import load_fixtures, samples
 from evaluation.rcaeval import Prediction, inspect_case
 from pagerzero.agent import investigate
 from pagerzero.analysis import AnalysisQuery, Log, TelemetryIndex, Tool
 from pagerzero.models import Incident
 from pagerzero.planners import _decision_format
-from pagerzero.sandbox import load_fixtures, samples
 from pagerzero.telemetry import Source
 
 

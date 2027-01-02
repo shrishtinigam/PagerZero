@@ -6,10 +6,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from evaluation.fixtures import samples
 from pagerzero.analysis import AnalysisQuery, Tool
 from pagerzero.api import app
 from pagerzero.dataset import Submission, investigate_submission
-from pagerzero.sandbox import samples
 from pagerzero.telemetry import Source
 
 
@@ -161,7 +161,7 @@ def test_capabilities_follow_signals(monkeypatch):
     assert result.finding.probable_root_cause is None
 
 
-def test_api_unseen_service_and_demo_override(tmp_path, monkeypatch):
+def test_api_uses_only_supplied_records_across_service_names(tmp_path, monkeypatch):
     monkeypatch.setenv("PAGERZERO_MODE", "offline")
     monkeypatch.setenv("PAGERZERO_DB", str(tmp_path / "db"))
     client = TestClient(app)

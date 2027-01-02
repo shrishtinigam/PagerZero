@@ -1,6 +1,6 @@
 # Run the PagerZero MVP
 
-Submit inline telemetry, [incident files](artifacts.md) or a demo alert through the REST API. Offline mode returns observations. OpenAI and Groq modes let the model choose each query based on the evidence so far.
+Submit inline telemetry or [incident files](artifacts.md) through the REST API. Offline mode returns observations. OpenAI and Groq modes let the model choose each query based on the evidence so far.
 
 ## Run locally
 
@@ -28,11 +28,11 @@ Use [Swagger UI](http://127.0.0.1:8000/docs) or a POSIX shell.
 
 ```sh
 curl -X POST http://127.0.0.1:8000/incidents -H 'Content-Type: application/json' \
-  -d '{"service":"checkout","description":"Checkout requests timing out"}'
+  --data-binary @fixtures/synthetic/checkout.json
 curl http://127.0.0.1:8000/incidents/REPLACE_WITH_RETURNED_ID
 ```
 
-Choose `checkout`, `auth`, `worker`, `catalog`, `gateway`, `proxy`, `export`, `search` or `unknown` (normal signals). When both `telemetry` and `artifacts` are omitted, the service selects a demo. Offline mode collects observations and abstains. The description becomes the report summary and informs planning in both online modes.
+The example reads the JSON file on the client. Supply a nonempty `telemetry` or `artifacts` list for every service. Requests with only a description and service return HTTP 422. Offline mode collects observations and abstains. The description becomes the report summary and informs planning in both online modes.
 
 ## Provider setup
 
@@ -48,13 +48,35 @@ Run `python evaluate.py` to inspect offline observations or score live diagnoses
 
 A saved report can have a null diagnosis. Check `stop` for `missing_credentials` or `authentication_error` (check the selected key), `rate_limited` (wait before retrying), or `invalid_response` (check model compatibility and output length). The default models use strict JSON Schema. Other model IDs use JSON mode with local validation. The planner retries malformed decisions once per turn within the existing deadline. Authentication failures and throttling stop immediately. No provider fallback occurs.
 
+### Diagnosing invalid output
+
+Inspect `inference_issues` in the report. Each entry identifies the planner or verifier, API call, attempt, error code, sanitized schema fields when available and retry outcome. A recovered attempt means a subsequent response parsed successfully. A diagnosis still needs evidence checks. Older reports default to an empty list.
+
+Verifier responses use the same retry allowance for malformed JSON and inconsistent assessments. Check `inference_issues` for `duplicate_candidate_id`, `conflicting_citation` (the same reference on both sides of one claim) or `unknown_citation` (a reference outside the supplied evidence). One retry is allowed by default, subject to the remaining budget. Repeated failures end with `invalid_response`. A stale proposal ID still fails the final evidence check.
+
+The repair request includes only schema guidance and safe validation categories. Rejected generations are inspected in memory when available. Raw provider errors, arbitrary field names and failed output text are excluded from these diagnostics. A provider rejection without usage can leave total tokens unknown.
+
 ## Investigation flow
 
+- **Session** — Online planning starts with citable preview evidence. Inspect `preview_status`, `preview_refs`, `preview_coverage`, `workspace` and `investigator_hypotheses` on the report. Offline exploration skips model previews.
 - **Plan** — Select a source based on evidence gaps. Skip searches already covered by a broader substring query.
 - **Collect** — Store evidence by reference and record the query purpose in `calls[].rationale`.
 - **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator groups identical attachments by the SHA-256 checksum of their original bytes.
 - **Replan** — Pass review feedback and candidate updates back to the planner. Return a null cause if the investigation stalls or evidence remains insufficient.
 - **Inspect** — Read `reviews` for proposals, competing hypotheses, verdicts and follow-up recommendations. Existing reports can omit the new fields.
+
+### Preview status
+
+| `preview_status` | Meaning |
+|---|---|
+| `not_requested` | No planner request started, including offline runs and zero budgets. |
+| `unconfirmed` | A request was attempted without a completion. Delivery is unknown. |
+| `invalid_response` | A completion arrived but no valid planner decision was parsed. |
+| `registered` | The first valid planner decision registered the preview, even if a later step failed. |
+
+Older reports can omit this field. Registration records the availability of evidence to the planner. It cannot prove that the model used every observation.
+
+### Execution limits
 
 | Default budget | Scope |
 |---|---|
@@ -92,7 +114,7 @@ These checks run locally without provider credentials.
 ## Docker CI
 
 Pull requests to main and pushes to main run Ruff on Ubuntu and Pytest in the test image.
-The offline smoke test creates a report over HTTP, replaces the production container
+The offline smoke test checks that the production image excludes evaluation data, posts a fixture from the host, replaces the production container
 and retrieves the same report from a shared SQLite volume. No provider secrets are required.
 
 ```sh

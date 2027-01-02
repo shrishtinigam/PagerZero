@@ -2,10 +2,12 @@
 
 import asyncio
 import os
+from dataclasses import asdict
 from time import perf_counter
 from typing import TypedDict
 from uuid import uuid4
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from openai import (
     APIResponseValidationError,
@@ -26,18 +28,31 @@ from .models import (
     Call,
     Decision,
     Finding,
+    Hypothesis,
     Incident,
+    InferenceIssue,
+    Note,
     Report,
 )
 from .planners import offline, online
 from .providers import PROVIDERS
+from .session import preview, revise
 from .telemetry import Evidence
-from .verification import check_review, valid_refs, verify
+from .verification import check_review, repeated_proposal, valid_refs, verify
 
 
 class State(TypedDict):
     """Carry evidence, query history and the latest decision between graph nodes."""
 
+    investigation_id: str
+    incident: Incident
+    artifacts: dict[str, ArtifactOrigin]
+    workspace: dict[str, Note]
+    investigator_hypotheses: dict[str, Hypothesis]
+    preview_registered: bool
+    preview_refs: list[str]
+    preview_coverage: dict[str, dict]
+    usage: dict
     rows: list[Evidence]
     calls: list[Call]
     hypotheses: list[str]
@@ -57,6 +72,7 @@ async def investigate(
     seconds: float = config.TIMEOUT_SECONDS,
     llm_limit: int = config.LLM_CALLS,
     token_limit: int = config.TOKEN_BUDGET,
+    checkpointer: InMemorySaver | None = None,
 ) -> Report:
     """Investigate an alert within a bounded tool and time budget.
 
@@ -66,6 +82,7 @@ async def investigate(
         limit: Maximum queries before the final planning turn.
         seconds: Async deadline for the investigation loop.
         llm_limit: Maximum provider requests including repairs and reviews.
+        checkpointer: Optional caller-owned in-memory history. Defaults to one disposable thread.
         token_limit: Soft threshold for reported tokens across all model calls.
 
     Returns:
@@ -82,7 +99,20 @@ async def investigate(
     if mode != "offline" and provider is None:
         raise ValueError("Invalid PAGERZERO_MODE")
     budget = Budget(llm_limit, token_limit)
+    investigation_id = str(uuid4())
     snapshot: State = {
+        "investigation_id": investigation_id,
+        "incident": incident,
+        "artifacts": {
+            f.id: ArtifactOrigin(name=f.name, size=f.size, sha256=f.sha256)
+            for f in telemetry.artifacts.files.values()
+        },
+        "workspace": {},
+        "investigator_hypotheses": {},
+        "preview_registered": False,
+        "preview_refs": [],
+        "preview_coverage": {},
+        "usage": asdict(budget),
         "rows": [],
         "calls": [],
         "hypotheses": [],
@@ -96,6 +126,8 @@ async def investigate(
     client = None
     discovery = {}
     inventory = {}
+    prepared_rows: list[Evidence] = []
+    coverage = {}
 
     async def plan(state: State) -> dict:
         """Choose the next query or validate a final diagnosis.
@@ -107,15 +139,20 @@ async def investigate(
             Graph updates including a stop reason when planning ends.
         """
         remaining = limit - len(state["calls"])
+        rows = state["rows"]
+        registration = {}
         if client is None:
             decision = offline(
                 state["calls"], telemetry.tools, tuple(telemetry.artifacts.files)
             )
         else:
+            initial = not state["preview_registered"]
+            if initial:
+                rows = prepared_rows
             decision = await online(
                 client,
                 incident,
-                state["rows"],
+                rows,
                 state["calls"],
                 state["hypotheses"],
                 remaining,
@@ -124,11 +161,46 @@ async def investigate(
                 reviews=state["reviews"],
                 feedback=state["feedback"],
                 tools=telemetry.tools,
-                discovery=discovery if not state["calls"] else inventory,
+                discovery={
+                    **(discovery if not state["calls"] else inventory),
+                    "initial_coverage": coverage,
+                    "workspace": [n.model_dump() for n in state["workspace"].values()],
+                    "investigator_hypotheses": [
+                        h.model_dump()
+                        for h in state["investigator_hypotheses"].values()
+                    ],
+                },
             )
+            if initial and decision is not None:
+                registration = {
+                    "preview_registered": True,
+                    "rows": rows,
+                    "preview_refs": [row.ref for row in rows],
+                    "preview_coverage": coverage,
+                }
         if decision is None:
-            return {"stop": "invalid_response"}
+            return {"stop": "invalid_response", "usage": asdict(budget)}
+        try:
+            edits = revise(
+                decision,
+                rows,
+                state["workspace"],
+                state["investigator_hypotheses"],
+            )
+        except ValueError as exc:
+            stalls = state["stalls"] + 1
+            return {
+                **registration,
+                "usage": asdict(budget),
+                "stalls": stalls,
+                "decision": None,
+                "feedback": str(exc),
+                "stop": "invalid_response" if stalls >= config.STALL_LIMIT else "",
+            }
         update = {
+            **registration,
+            **edits,
+            "usage": asdict(budget),
             "decision": decision,
             "hypotheses": state["hypotheses"] + [decision.hypothesis],
         }
@@ -138,7 +210,12 @@ async def investigate(
                 query.tool not in telemetry.tools
                 or query.source not in telemetry.sources
             ):
-                return {"stop": "invalid_response", "reason": "unavailable_source"}
+                return {
+                    "stop": "invalid_response",
+                    **registration,
+                    "reason": "unavailable_source",
+                    "usage": asdict(budget),
+                }
             if remaining <= 0:
                 update.update(stop="limit", reason="tool_calls")
             elif any(
@@ -173,10 +250,12 @@ async def investigate(
             return {"stop": "invalid_evidence"}
         if not finding.probable_root_cause:
             return {"stop": "inconclusive", "reason": "planner_abstained"}
-        # A rejected proposal cannot become verified without new observations.
-        if state["reviews"] and state["reviews"][-1].after_calls == len(state["calls"]):
+        if repeated_proposal(
+            finding, state["reviews"], rows, state["calls"], state["preview_refs"]
+        ):
             return {"stop": "inconclusive", "reason": "stalled"}
-        review = await verify(
+        proposal_id = f"P{len(state['reviews']) + 1}"
+        result = await verify(
             client,
             provider,
             budget,
@@ -186,17 +265,44 @@ async def investigate(
             state["reviews"],
             remaining,
             telemetry.sources,
+            state["preview_coverage"],
+            proposal_id,
+            state["investigator_hypotheses"],
         )
-        if review is None:
-            return {"stop": "invalid_response"}
+        if result is None:
+            return {"stop": "invalid_response", "usage": asdict(budget)}
         try:
-            review = check_review(review, finding, rows)
+            review = check_review(result, finding, rows, proposal_id)
         except ValueError:
-            return {"stop": "invalid_evidence", "reason": "invalid_review"}
+            if result.proposal_id != proposal_id:
+                problem = "proposal_id"
+            elif len({proposal_id, *(h.id for h in result.alternatives)}) != 1 + len(
+                result.alternatives
+            ):
+                problem = "alternatives.id"
+            else:
+                problem = "supporting/contradicting"
+            budget.issues.append(
+                InferenceIssue(
+                    stage="verifier",
+                    call=budget.calls,
+                    attempt=budget.attempt,
+                    code="invalid_review",
+                    fields=[problem],
+                )
+            )
+            return {
+                "stop": "invalid_evidence",
+                "reason": "invalid_review",
+                "usage": asdict(budget),
+            }
         assessment = Assessment(
-            **review.model_dump(), proposal=finding, after_calls=len(state["calls"])
+            **review.model_dump(),
+            proposal=finding,
+            proposal_id=proposal_id,
+            after_calls=len(state["calls"]),
         )
-        update = {"reviews": state["reviews"] + [assessment]}
+        update = {"usage": asdict(budget), "reviews": state["reviews"] + [assessment]}
         if review.verdict == "accept":
             update.update(stop="completed", reason="verified")
         elif review.verdict == "inconclusive":
@@ -257,7 +363,9 @@ async def investigate(
     graph.add_conditional_edges("plan", route)
     for node in ("collect", "evaluate"):
         graph.add_conditional_edges(node, lambda s: END if s["stop"] else "plan")
-    workflow = graph.compile()
+    workflow = graph.compile(
+        checkpointer=checkpointer if checkpointer is not None else InMemorySaver()
+    )
     try:
         async with asyncio.timeout(seconds):
             if provider:
@@ -272,11 +380,13 @@ async def investigate(
                         timeout=seconds,
                     )
             if client is not None:
-                discovery = await asyncio.to_thread(telemetry.first_view)
+                discovery, prepared_rows, coverage = await asyncio.to_thread(
+                    preview, telemetry
+                )
                 inventory = {
                     k: v
                     for k, v in discovery.items()
-                    if k not in ("artifacts", "record_samples")
+                    if k not in ("artifacts", "uncitable_fragments")
                 }
                 if telemetry.artifacts.files:
                     inventory["artifacts"] = telemetry.artifacts.inventory(
@@ -286,8 +396,9 @@ async def investigate(
                 async for state in workflow.astream(
                     snapshot,
                     {
+                        "configurable": {"thread_id": investigation_id},
                         "recursion_limit": config.GRAPH_STEPS_PER_TOOL * limit
-                        + config.GRAPH_EXTRA_STEPS
+                        + config.GRAPH_EXTRA_STEPS,
                     },
                     stream_mode="values",
                 ):
@@ -317,26 +428,39 @@ async def investigate(
     stop = snapshot["stop"]
     if stop == "completed" or snapshot["reason"] == "planner_abstained":
         finding = snapshot["decision"].finding
+        if stop == "completed":
+            support = snapshot["reviews"][-1].candidates[0].supporting
+            finding = finding.model_copy(
+                update={
+                    "references": list(dict.fromkeys([*finding.references, *support]))
+                }
+            )
     else:
         finding = Finding(
             probable_root_cause=None,
             references=[],
             alternatives=["Insufficient evidence to distinguish causes"],
-            remediation=snapshot["reviews"][-1].feedback
-            if stop == "inconclusive" and snapshot["reviews"]
-            else "Review the trace and collect additional evidence.",
+            remediation="Review the trace and collect additional evidence before making changes.",
         )
     split_known = (
         budget.usage_complete
         and budget.tokens == budget.prompt_tokens + budget.completion_tokens
         and budget.tokens > 0
     )
+    # A rejected or timed-out request cannot tell us whether a provider saw the input.
+    preview_status = "not_requested"
+    if snapshot["preview_registered"]:
+        preview_status = "registered"
+    elif budget.calls:
+        preview_status = "invalid_response" if budget.responses else "unconfirmed"
     return Report(
-        id=str(uuid4()),
-        artifacts={
-            f.id: ArtifactOrigin(name=f.name, size=f.size, sha256=f.sha256)
-            for f in telemetry.artifacts.files.values()
-        },
+        preview_status=preview_status,
+        id=investigation_id,
+        artifacts=snapshot["artifacts"],
+        preview_refs=snapshot["preview_refs"],
+        preview_coverage=snapshot["preview_coverage"],
+        workspace=snapshot["workspace"],
+        investigator_hypotheses=snapshot["investigator_hypotheses"],
         service=incident.service,
         summary=incident.description,
         mode=mode,
@@ -350,6 +474,7 @@ async def investigate(
         completion_tokens=budget.completion_tokens if split_known else None,
         truncated_completions=budget.truncated,
         llm_calls=budget.calls,
+        inference_issues=budget.issues,
         reviews=snapshot["reviews"],
         termination_reason=snapshot["reason"] or stop,
         latency_ms=(perf_counter() - start) * 1000,

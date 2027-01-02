@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from .dataset import Submission
+from pagerzero.dataset import Submission
 
 
 def load_fixtures(directory: Path) -> dict[str, Submission]:

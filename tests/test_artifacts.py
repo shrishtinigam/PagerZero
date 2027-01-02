@@ -112,7 +112,9 @@ def test_mixed_payload_filters_mapped_rows():
         assert "excluded" not in view and "included" in view and "External note" in view
 
 
-def test_api_files_replace_demo_and_cannot_open_server_paths(monkeypatch, tmp_path):
+def test_api_uses_only_supplied_files_and_cannot_open_server_paths(
+    monkeypatch, tmp_path
+):
     monkeypatch.setenv("PAGERZERO_MODE", "offline")
     monkeypatch.setenv("PAGERZERO_DB", str(tmp_path / "test.db"))
     client = TestClient(app)
@@ -170,10 +172,13 @@ def test_first_planner_request_and_followup(monkeypatch):
     result = asyncio.run(investigate_submission(sub))
     assert result.stop == "inconclusive"
     first, second = seen
-    assert first["artifacts"][0]["content"] == "hello"
+    assert first["observations"] == [
+        {"ref": "incident/artifacts/A1-0", "text": "hello"}
+    ]
+    assert "content" not in first["artifacts"][0]
     assert first["artifacts"][1]["rows"] == 5000
-    assert second["observations"][0]["ref"] == "incident/artifacts/A2-0"
-    assert len(second["artifacts"]) == 2 and "hello" not in json.dumps(second)
+    assert second["observations"][1]["ref"] == "incident/artifacts/A2-0"
+    assert len(second["artifacts"]) == 2 and json.dumps(second).count("hello") == 1
 
 
 def test_invalid_files(tmp_path):

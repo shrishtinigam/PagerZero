@@ -1,6 +1,83 @@
 # Investigation benchmark
 
-[Latest paired Groq results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
+[Latest paired Groq results](#pr-7-paired-groq-evaluation) · [PR #6 results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
+
+The trigger scorer now recognizes both formatted tool citations and raw pages from the same labeled row. A matching reference alone does not verify every claim in a diagnosis.
+
+## PR 7 paired Groq evaluation
+
+On 2027-01-02, PR #7 at `1d201d2` scored 14/18 compared with 12/18 in the saved PR #6 run. We alternated reasoning settings and ran each of the nine unchanged synthetic cases once per setting. Both runs used Groq `qwen/qwen3.8-27b`, a 24,000-token soft budget and 700 output tokens per call. Rescoring PR #6 with the updated citation rules preserved every result.
+
+| Run | Trigger or abstention | Diagnoses | Correct abstentions | Attempts | Tools | Mean time | Reported tokens | Estimated USD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| #6 none | 6/9 | 4/6 | 2/3 | 60 | 36 | 6.23 s | 68,228 | 0.0792 |
+| #7 none | 7/9 | 5/6 | 2/3 | 21 | 1 | 4.82 s | 38,343 | 0.0523 |
+| #6 low | 6/9 | 4/6 | 2/3 | 69 | 37 | 13.31 s | 107,156 | 0.1681 |
+| #7 low | 7/9 | 5/6 | 2/3 | 27 | 2 | 6.62 s | 54,881* | 0.0851* |
+
+\* Proxy low had incomplete usage. Estimates apply the same $0.80 input and $4 output per million rates as PR #6 to returned usage only.
+
+| Case | #6 none | #7 none | #6 low | #7 low |
+|---|---|---|---|---|
+| checkout | Diagnosis | Diagnosis | Diagnosis | Diagnosis |
+| worker | Diagnosis | Diagnosis | Diagnosis | Diagnosis |
+| auth | Diagnosis | Diagnosis | Diagnosis | Diagnosis |
+| gateway | insufficient_evidence | invalid_review | Diagnosis | Diagnosis |
+| catalog | Diagnosis | Diagnosis | stalled | Diagnosis |
+| proxy | invalid_response | Diagnosis | stalled | invalid_review |
+| export | llm_calls | invalid_review | Unsupported diagnosis | Unsupported diagnosis |
+| search | Correct abstention | Correct abstention | Correct abstention | Correct abstention |
+| unknown | Correct abstention | Correct abstention | Correct abstention | Correct abstention |
+
+### Review notes
+
+- Every PR #7 preview included all 12 records. The reduced tool count does not measure retrieval quality on large inputs.
+- Gateway none and proxy low failed verifier evidence checks. The logs do not distinguish conflicting citations from unknown references. Export none failed candidate ID validation. Five other validation issues recovered on retry.
+- Export low assumed a separate full mount after rereading the same logs. Its first review correctly flagged the missing mount mapping. Both auth diagnoses identify rotation but make an unsupported claim about current JWKS state.
+- This is one paired pass. A trigger match can include other factual errors. Historical runs cannot isolate the effect of the new verifier.
+
+## Citation and candidate ID follow-up · 2027-01-02
+
+After moving citation and candidate ID checks into the bounded retry step, we repeated only the three `invalid_review` runs from the paired evaluation. All returned valid reports. Two matched the expected outcome.
+
+| Case | Effort | Result | Attempts | Tokens |
+|---|---|---|---:|---:|
+| Gateway | none | Matched certificate expiry after a conflicting acceptance was corrected. Feedback incorrectly dated expiry to 10:05, although the log already reported expiry at 10:02. | 3 | 4,973 |
+| Proxy | low | Matched certificate expiry. | 2 | 3,802 |
+| Export | none | Accepted local disk exhaustion without establishing which filesystem the utilization metric measured. Expected abstention. | 2 | 3,543 |
+
+Zero tool calls, 12,318 reported tokens, 5.51 s mean latency and $0.0181 estimated cost. The original ID and citation errors did not recur. Mocked tests cover recovery, repeated invalid replies and budget exhaustion for those errors. The reruns include new planner decisions and do not replace the full-run scores.
+
+## Verifier follow-up · 2027-01-02
+
+We repeated only the three misses from the targeted replay once each on Groq `qwen/qwen3.8-27b` at `low`. All three passed the trigger or abstention check. The planner ran again, so this small sample cannot isolate the verifier change or estimate overall accuracy.
+
+| Case | Decision | Attempts | Reported tokens | Latency |
+|---|---|---:|---:|---:|
+| Checkout | Accepted the pool limit reduction from 40 to 4 | 2 | 3,745 | 5.79 s |
+| Export | Abstained because the backing device and utilization of `/spool` were unknown | 2 | 3,974 | 4.54 s |
+| Gateway | Requested a check of the expiry time, then accepted certificate expiry after the planner removed the unsupported time range | 5 | Incomplete | 13.16 s |
+
+No tools ran. Gateway revised its claim using existing evidence. Groq rejected one planner response missing `hypothesis` and `query`. The retry succeeded. Estimated cost from returned usage was $0.0268, excluding any unreported usage. Mean latency was 7.83 s. No verifier repairs were needed in these three runs. Mocked tests exercise correction, repeated inconsistency and budget exhaustion.
+
+## Targeted Groq replay · 2027-01-02
+
+At `481b3db`, the full paired run scored 5/9 at `none` and 3/9 at `low`. Seven runs ended with invalid responses and one with an invalid review. The original reports lacked the rejected fields. We corrected conflicting tool argument instructions, added field-specific repairs and allowed the verifier to cite additional observed evidence.
+
+We repeated only those eight failures once with the original settings on Groq `qwen/qwen3.8-27b`. All eight returned valid reports without format repairs, truncation or budget stops. The original validation failures did not recur, so their exact causes remain unconfirmed.
+
+| Case | Effort | Result | Review finding |
+|---|---|---|---|
+| Auth | none | Match | Found signer rotation. The current JWKS refresh failure was inferred from history. |
+| Export | none | Correct abstention | Follow-up review ended inconclusive. |
+| Catalog | low | Match | Identified the cache capacity reduction. |
+| Checkout | low | Miss | Feedback endorsed the pool reduction but the structured verdict was inconclusive. |
+| Export | low | Miss | Accepted a separate full mount without mount-specific measurements. |
+| Gateway | low | Miss | Feedback endorsed certificate expiry but the verdict was inconclusive and a competing cause was marked supported. |
+| Search | low | Correct abstention | Planner abstained directly. |
+| Worker | low | Match | Identified the deployment change. |
+
+Five of eight passed the trigger or abstention check. A match can still contain unsupported details. PagerZero follows the structured verdict even when feedback disagrees. The replay used 17 model calls, zero tool calls, 32,397 reported tokens and 4.56 s mean latency. Estimated cost was $0.0485 using [Groq rates](https://console.groq.com/docs/models). This selected subset cannot establish overall accuracy or a change from baseline. No RCAEval cases ran.
 
 ## PR #4 baseline
 

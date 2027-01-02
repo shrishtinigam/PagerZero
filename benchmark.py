@@ -25,7 +25,14 @@ def supported(service: str, finding: Finding) -> bool:
         if label["require_all"]
         else any(word in text for word in words)
     )
-    return relevant and label["reference"] in finding.references
+    # A raw page and a formatted tool result can cite the same source row.
+    expected = label["reference"]
+    source, number = expected.rsplit("/", 1)
+    return relevant and any(
+        ref == expected
+        or re.fullmatch(re.escape(f"{source}/raw-{number}-") + r"\d+", ref)
+        for ref in finding.references
+    )
 
 
 async def score(service: str) -> dict:

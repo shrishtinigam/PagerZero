@@ -1,8 +1,10 @@
 """Validate incidents, planner decisions and reports."""
 
+import json
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic_core import PydanticCustomError
 
 from . import config
 from .analysis import AnalysisQuery
@@ -36,6 +38,21 @@ class Finding(BaseModel):
     remediation: Text
 
 
+class Note(BaseModel):
+    """One named investigator document. JSON is encoded as text for strict SDK schemas."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: Text
+    format: Literal["markdown", "json"]
+    content: str | None
+
+    @model_validator(mode="after")
+    def validate_content(self) -> Self:
+        if self.format == "json" and self.content is not None:
+            json.dumps(json.loads(self.content), allow_nan=False)
+        return self
+
+
 class Decision(BaseModel):
     """Request one query or conclude the investigation with a finding."""
 
@@ -43,6 +60,8 @@ class Decision(BaseModel):
     hypothesis: Text
     query: AnalysisQuery | None
     finding: Finding | None
+    notes: list[Note] | None = None
+    hypothesis_updates: list["Hypothesis"] | None = None
 
     @model_validator(mode="after")
     def one_action(self) -> Self:
@@ -68,16 +87,78 @@ class Call(BaseModel):
     rationale: str = ""
 
 
-class Hypothesis(BaseModel):
-    """One version of a candidate explanation, identified across reviews by ID."""
+class Support(BaseModel):
+    """Assess evidence without giving the reviewer an editable primary claim."""
 
     model_config = ConfigDict(extra="forbid")
-    id: Text
-    claim: Text
-    status: Literal["proposed", "supported", "weakened", "rejected"]
     supporting: list[str]
     contradicting: list[str]
     questions: list[Text]
+
+
+class Hypothesis(Support):
+    """One version of a candidate explanation, identified across reviews by ID."""
+
+    status: Literal["proposed", "supported", "weakened", "rejected"]
+    id: Text
+    claim: Text
+
+
+def _check_candidates(
+    primary_id: str, primary: Support, alternatives: list[Hypothesis]
+) -> None:
+    ids = [primary_id, *(h.id for h in alternatives)]
+    if len(set(ids)) != len(ids):
+        raise PydanticCustomError("duplicate_candidate_id", "Duplicate hypothesis IDs")
+    for candidate in (primary, *alternatives):
+        if set(candidate.supporting).intersection(candidate.contradicting):
+            raise PydanticCustomError(
+                "conflicting_citation", "A reference has both polarities for one claim"
+            )
+
+
+class Verdict(BaseModel):
+    """Provider response about a single application-issued proposal ID."""
+
+    model_config = ConfigDict(extra="forbid")
+    proposal_id: Text
+    primary: Support
+    alternatives: list[Hypothesis] = Field(
+        min_length=config.MIN_HYPOTHESES - 1, max_length=config.MAX_HYPOTHESES - 1
+    )
+    symptom: Text
+    verdict: Literal["accept", "investigate", "inconclusive"]
+    feedback: Text
+    recommended: list[Source]
+
+    @model_validator(mode="after")
+    def consistent_decision(self, info: ValidationInfo) -> Self:
+        """Require the evidence assessment to explain the requested transition."""
+        _check_candidates(self.proposal_id, self.primary, self.alternatives)
+        allowed = (info.context or {}).get("allowed_refs")
+        if allowed is not None and any(
+            ref not in allowed
+            for candidate in (self.primary, *self.alternatives)
+            for ref in (*candidate.supporting, *candidate.contradicting)
+        ):
+            raise PydanticCustomError(
+                "unknown_citation", "Reference outside the supplied evidence"
+            )
+        if self.verdict == "accept":
+            if (
+                not self.primary.supporting
+                or self.primary.questions
+                or self.primary.contradicting
+                or any(h.status == "supported" for h in self.alternatives)
+            ):
+                raise PydanticCustomError("conflicting_accept", "Unresolved acceptance")
+        elif not self.primary.questions:
+            raise PydanticCustomError("missing_gap", "Specify the unresolved question")
+        if bool(self.recommended) != (self.verdict == "investigate"):
+            raise PydanticCustomError(
+                "source_conflict", "Inconsistent follow-up sources"
+            )
+        return self
 
 
 class Review(BaseModel):
@@ -95,14 +176,8 @@ class Review(BaseModel):
     @model_validator(mode="after")
     def distinct_candidates(self) -> "Review":
         """Require unique candidate IDs and unambiguous evidence polarity."""
-        if len({c.id for c in self.candidates}) != len(self.candidates):
-            raise ValueError("Duplicate hypothesis IDs")
-        if any(
-            set(c.supporting).intersection(c.contradicting) for c in self.candidates
-        ):
-            raise ValueError(
-                "One reference cannot support and contradict the same claim"
-            )
+        primary, *alternatives = self.candidates
+        _check_candidates(primary.id, primary, alternatives)
         return self
 
 
@@ -111,6 +186,7 @@ class Assessment(Review):
 
     proposal: Finding
     after_calls: int
+    proposal_id: str | None = None
 
 
 class ArtifactOrigin(BaseModel):
@@ -119,6 +195,17 @@ class ArtifactOrigin(BaseModel):
     name: str
     size: int
     sha256: str
+
+
+class InferenceIssue(BaseModel):
+    """Safe metadata for a failed inference attempt, without prompt or output text."""
+
+    stage: Literal["planner", "verifier"]
+    call: int
+    attempt: int
+    code: str
+    fields: list[str]
+    outcome: Literal["failed", "retried", "recovered"] = "failed"
 
 
 class Report(BaseModel):
@@ -148,8 +235,16 @@ class Report(BaseModel):
     tokens: int | None
     reviews: list[Assessment] = Field(default_factory=list)
     llm_calls: int = 0
+    inference_issues: list[InferenceIssue] = Field(default_factory=list)
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     truncated_completions: int = 0
     termination_reason: str = ""
     artifacts: dict[str, ArtifactOrigin] = Field(default_factory=dict)
+    preview_status: (
+        Literal["not_requested", "unconfirmed", "invalid_response", "registered"] | None
+    ) = None
+    preview_refs: list[str] = Field(default_factory=list)
+    preview_coverage: dict[str, dict] = Field(default_factory=dict)
+    workspace: dict[str, Note] = Field(default_factory=dict)
+    investigator_hypotheses: dict[str, Hypothesis] = Field(default_factory=dict)

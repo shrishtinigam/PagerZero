@@ -8,6 +8,8 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 
 ## Architecture
 
+[Investigation workflow](pagerzero/agent.py) · [Evidence verification](pagerzero/verification.py)
+
 <img width="1554" height="1204" alt="image" src="https://github.com/user-attachments/assets/e7541ca9-4d66-4a6a-917a-fe2bd949f4be" />
 
 ## Core Features
@@ -18,7 +20,7 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 | Hybrid RAG | Literal search over supplied incident history | BM25, vector embeddings and reciprocal rank fusion |
 | Tool Orchestration | Read-only queries across logs, metrics, traces, deployments and incidents | MCP, semantic tool discovery and function calling |
 | Adaptive Inference | Offline exploration, OpenAI or Groq, early stopping and fixed budgets | Model routing and dynamic reasoning budgets |
-| Persistence & Memory | In-memory investigation state and SQLite reports | Persistent checkpointing and experience retrieval |
+| Persistence & Memory | In-memory LangGraph checkpoints, investigator notes and SQLite reports | Durable recovery and experience retrieval |
 | Observability | Execution traces, token usage and latency | Inference costs |
 
 ## Quick Start
@@ -33,8 +35,10 @@ python -m uvicorn pagerzero.api:app --reload
 [Swagger UI](http://127.0.0.1:8000/docs) · `POST /incidents` · `GET /incidents/{report_id}`
 
 ```json
-{"service": "checkout", "description": "Checkout requests timing out"}
+{"service": "checkout", "description": "Checkout requests timing out", "telemetry": [{"source": "logs", "data": [{"message": "Connection timed out"}]}]}
 ```
+
+Supply `telemetry` or `artifacts`. To try a bundled case from the repository, run `curl --json @fixtures/synthetic/auth.json http://127.0.0.1:8000/incidents`.
 
 ## Providers
 
@@ -48,4 +52,4 @@ python -m uvicorn pagerzero.api:app --reload
 
 [Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md) | [Telemetry tools](docs/telemetry.md#analysis-tools)
 
-[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion) | [Incident files and previews](docs/artifacts.md) | [Token limits](pagerzero/config.json) | [Other limits](pagerzero/config.py) | [Future ideas](docs/future-work.md)
+[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion) | [Incident files and previews](docs/artifacts.md) | [Token limits](pagerzero/config.json) | [Other limits](pagerzero/config.py)

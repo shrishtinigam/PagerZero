@@ -5,14 +5,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from evaluate import cases
+from evaluation.fixtures import samples
 from pagerzero import agent
 from pagerzero.analysis import AnalysisQuery
 from pagerzero.api import app
 from pagerzero.dataset import investigate_submission
 from pagerzero.inference import Budget
-from pagerzero.models import Decision, Finding, Hypothesis, Incident, Review
+from pagerzero.models import Decision, Finding, Hypothesis, Incident, Support, Verdict
 from pagerzero.providers import PROVIDERS
-from pagerzero.sandbox import samples
 from pagerzero.telemetry import Source
 
 
@@ -26,10 +26,7 @@ def isolated(tmp_path, monkeypatch):
 @pytest.mark.parametrize("service", cases)
 def test_roundtrip(service):
     client = TestClient(app)
-    description, _ = cases[service]
-    response = client.post(
-        "/incidents", json={"service": service, "description": description}
-    )
+    response = client.post("/incidents", json=samples[service].model_dump(mode="json"))
     assert response.status_code == 201
     data = response.json()
     assert client.get("/incidents/" + data["id"]).json() == data
@@ -43,6 +40,15 @@ def test_roundtrip(service):
     }
     assert set(data["finding"]["references"]) <= {r["ref"] for r in data["evidence"]}
     assert len(data["calls"]) == 4 and data["tokens"] == 0 and data["latency_ms"] > 0
+
+
+@pytest.mark.parametrize("service", [*cases, "new-service"])
+def test_no_service_can_select_data(service):
+    response = TestClient(app).post(
+        "/incidents", json={"service": service, "description": "Test"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Supply telemetry or artifacts"
 
 
 def test_validation():
@@ -132,7 +138,18 @@ def test_dynamic_planner(monkeypatch, forged):
         )
 
     async def assess(
-        client, provider, budget, incident, rows, finding, reviews, remaining, available
+        client,
+        provider,
+        budget,
+        incident,
+        rows,
+        finding,
+        reviews,
+        remaining,
+        available,
+        coverage,
+        proposal_id,
+        hypotheses,
     ):
         assert set(available) == {
             Source.logs,
@@ -140,20 +157,18 @@ def test_dynamic_planner(monkeypatch, forged):
             Source.deployments,
             Source.history,
         }
-        return Review(
+        return Verdict(
+            proposal_id=proposal_id,
             symptom="Disk full",
             verdict="accept",
             feedback="Confirmed",
             recommended=[],
-            candidates=[
-                Hypothesis(
-                    id="A",
-                    claim="Disk full",
-                    status="supported",
-                    supporting=finding.references,
-                    contradicting=[],
-                    questions=[],
-                ),
+            primary=Support(
+                supporting=finding.references,
+                contradicting=[],
+                questions=[],
+            ),
+            alternatives=[
                 Hypothesis(
                     id="B",
                     claim="Quota",
