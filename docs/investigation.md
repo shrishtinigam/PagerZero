@@ -2,6 +2,8 @@
 
 [Latest paired Groq results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
 
+The runs below predate direct preview citations. The trigger scorer now recognizes both formatted tool citations and raw pages from the same labeled row. A matching reference alone does not verify every claim in a diagnosis.
+
 ## PR #4 baseline
 
 The current offline planner only explores telemetry and abstains. Run the historical commit to reproduce rule-based scores.

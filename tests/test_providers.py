@@ -131,7 +131,9 @@ def test_provider(provider, case, stop, monkeypatch):
         assert fmt["type"] == "json_object"
     else:
         assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"]
-        assert fmt["json_schema"]["schema"]["properties"]["finding"] == {"type": "null"}
+        schema = fmt["json_schema"]["schema"]
+        assert "anyOf" in schema["properties"]["finding"]
+        assert set(schema["required"]) == set(schema["properties"])
     assert report.mode == provider and report.stop == stop
     assert report.finding.probable_root_cause is None
     assert "private error" not in report.model_dump_json()

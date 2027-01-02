@@ -132,7 +132,16 @@ def test_dynamic_planner(monkeypatch, forged):
         )
 
     async def assess(
-        client, provider, budget, incident, rows, finding, reviews, remaining, available
+        client,
+        provider,
+        budget,
+        incident,
+        rows,
+        finding,
+        reviews,
+        remaining,
+        available,
+        coverage,
     ):
         assert set(available) == {
             Source.logs,

@@ -4,12 +4,12 @@
 
 **Goal.** Given an alert and the evidence available to an operator, investigate the trigger, show what supports the diagnosis and explain what remains unknown. Work with static files first. A caller may have service telemetry, a vendor email or a deployment record without access to application code.
 
-The phases describe dependencies. They can span multiple pull requests. Only Phase 1 has a merged first iteration. Existing graph, tool and evaluation code provides a starting point for the remaining work. The Phase 2 design below is a proposal for discussion.
+The phases describe dependencies. They can span multiple pull requests. The [session contract](architecture.md#session-contract) covers in-memory continuity. Durable recovery remains a separate decision.
 
 | Phase | Question | Status |
 |---|---|---|
 | 1. Data | What information exists and how can we access it? | First iteration shipped in [#6](https://github.com/shrishtinigam/PagerZero/pull/6) |
-| 2. Investigation session | What has this investigation seen, tried and spent? | Next design discussion |
+| 2. Investigation session | What has this investigation seen, tried and spent? | In-memory sessions and direct citations in [#7](https://github.com/shrishtinigam/PagerZero/pull/7) |
 | 3. Tools | What operations can the investigator perform? | Read-only tools exist, redesign pending |
 | 4. Context | What should the next model call see? | Explicit context exists, strategies untested |
 | 5. Investigation loop | What should we do next and when is the evidence sufficient? | Planner and verifier exist, policy redesign pending |
@@ -33,7 +33,7 @@ A session represents one investigation across model calls. The agent makes decis
 | Open questions | Competing hypotheses, supporting and conflicting references, unresolved checks and rejected explanations |
 | Execution | Provider usage, remaining limits, elapsed time, retries, stalls, status and termination reason |
 
-### First increment for discussion
+### First increment in PR #7
 
 1. Consolidate per-investigation state around the existing graph. Keep one authoritative copy of each observation. A session should work without a provider-managed chat history.
 2. Register complete records actually shown in the final bounded preview. Resolve them to the same original locations used by tools. Keep metadata, truncated fragments, omitted rows and out-of-window records ineligible for direct citations. For files, map fully exposed text to stable page references.
@@ -42,7 +42,7 @@ A session represents one investigation across model calls. The agent makes decis
 
 **Example.** In the auth case, the signer change and the token rejection are observations. A stale validator cache is a hypothesis until evidence supports it. The session must preserve this distinction after another tool call or a rejected proposal.
 
-**Acceptance checks.** Trace a preview citation back to the exact input. Reject hidden, invented and cross-session references. Reading the same record again must not create independent support. Preserve conflicting evidence and budget counters across turns. Verify that old reports still load. Test with mocked model calls before any live comparison.
+**Acceptance checks in [session tests](../tests/test_session.py) and [investigation tests](../tests/test_investigation.py).** Trace a preview citation back to the exact input. Reject hidden, invented and cross-session references. Reading the same record again must not create independent support. Preserve conflicting evidence and budget counters across turns. Verify that old reports still load. Test with mocked model calls before any live comparison.
 
 ### Durable recovery decision
 

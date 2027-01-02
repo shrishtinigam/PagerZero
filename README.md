@@ -20,7 +20,7 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 | Hybrid RAG | Literal search over supplied incident history | BM25, vector embeddings and reciprocal rank fusion |
 | Tool Orchestration | Read-only queries across logs, metrics, traces, deployments and incidents | MCP, semantic tool discovery and function calling |
 | Adaptive Inference | Offline exploration, OpenAI or Groq, early stopping and fixed budgets | Model routing and dynamic reasoning budgets |
-| Persistence & Memory | In-memory investigation state and SQLite reports | Persistent checkpointing and experience retrieval |
+| Persistence & Memory | In-memory LangGraph checkpoints, investigator notes and SQLite reports | Durable recovery and experience retrieval |
 | Observability | Execution traces, token usage and latency | Inference costs |
 
 ## Quick Start

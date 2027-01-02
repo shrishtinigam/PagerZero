@@ -1,5 +1,6 @@
 """Validate incidents, planner decisions and reports."""
 
+import json
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -36,6 +37,21 @@ class Finding(BaseModel):
     remediation: Text
 
 
+class Note(BaseModel):
+    """One named investigator document. JSON is encoded as text for strict SDK schemas."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: Text
+    format: Literal["markdown", "json"]
+    content: str | None
+
+    @model_validator(mode="after")
+    def validate_content(self) -> Self:
+        if self.format == "json" and self.content is not None:
+            json.dumps(json.loads(self.content), allow_nan=False)
+        return self
+
+
 class Decision(BaseModel):
     """Request one query or conclude the investigation with a finding."""
 
@@ -43,6 +59,8 @@ class Decision(BaseModel):
     hypothesis: Text
     query: AnalysisQuery | None
     finding: Finding | None
+    notes: list[Note] | None = None
+    hypothesis_updates: list["Hypothesis"] | None = None
 
     @model_validator(mode="after")
     def one_action(self) -> Self:
@@ -153,3 +171,7 @@ class Report(BaseModel):
     truncated_completions: int = 0
     termination_reason: str = ""
     artifacts: dict[str, ArtifactOrigin] = Field(default_factory=dict)
+    preview_refs: list[str] = Field(default_factory=list)
+    preview_coverage: dict[str, dict] = Field(default_factory=dict)
+    workspace: dict[str, Note] = Field(default_factory=dict)
+    investigator_hypotheses: dict[str, Hypothesis] = Field(default_factory=dict)

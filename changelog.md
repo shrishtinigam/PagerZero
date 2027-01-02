@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027-01-02 - [Investigation sessions (#7)](https://github.com/shrishtinigam/PagerZero/pull/7)
+
+- [NEW] Investigations keep named Markdown or JSON notes, optional hypothesis revisions and in-memory LangGraph checkpoints under one report ID.
+- [NEW] Online investigations can cite complete preview rows and file pages directly. Reports show preview references and coverage.
+- [UPDATE] Saved reports can include full small files and investigator notes after temporary inputs are deleted. Older reports remain readable.
+- [FIX] The synthetic trigger scorer accepts raw citations to the same labeled record as a formatted tool result.
+
 ## 2027-01-01 - [Investigation data layer (#6)](https://github.com/shrishtinigam/PagerZero/pull/6)
 
 - [UPDATE] Replaced fixture-specific lookups with a temporary SQLite index per investigation. Synthetic cases, submitted telemetry and offline RCAEval imports share the same query tools.

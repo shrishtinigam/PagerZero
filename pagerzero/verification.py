@@ -17,6 +17,7 @@ and no material contradiction or unresolved question remains. Mark it supported 
 questions and contradicting lists. Do not mark a competing explanation supported too.
 An anomaly or failure code alone does not establish what changed. If a release could explain
 the mechanism, check deployments when available before accepting. Never infer a release from timing alone.
+Check scope. A partial preview cannot by itself establish totals or earliest occurrence.
 Pages of one file are one source. Check for duplicated information across files.
 For file evidence require direct observations of the current incident, not only commentary.
 When evidence is missing, choose investigate and recommend useful sources or a discriminating
@@ -51,11 +52,13 @@ async def verify(
     reviews: list[Assessment],
     remaining: int,
     available: tuple[Source, ...],
+    preview_coverage: dict | None = None,
 ) -> Review | None:
     """Ask the configured provider to challenge a diagnosis independently."""
     context = {
         "incident": incident.model_dump(),
         "observations": [r.model_dump() for r in rows],
+        "initial_coverage": preview_coverage or {},
         "proposal": finding.model_dump(),
         "remaining_queries": remaining,
         "available_sources": available,

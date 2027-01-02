@@ -58,6 +58,9 @@ PREVIEW_STEPS = (
 )
 MAPPED_PREVIEW_STEPS = (2, 1, 0)
 
+# Combined serialized size of investigator notes and active hypotheses.
+WORKSPACE_BYTES = 8_000
+
 # Tools. Changing PAGE_CHARS changes chunk boundaries for new investigations.
 PAGE_CHARS = 400
 PAGE_SIZE = 5

@@ -146,16 +146,14 @@ def test_planner_can_drill_down_without_repeating(monkeypatch):
         assert model == Decision
         assert context["services"] == ["api"]
         allowed = set(schema["$defs"]["Tool"]["enum"])
-        if not context["observations"]:
-            assert allowed == {"search_logs"}
-        else:
-            assert allowed == {
-                "search_logs",
-                "summarize_errors",
-                "get_surrounding_logs",
-                "inspect_record",
-                "filter_attributes",
-            }
+        assert len(context["observations"]) >= 8
+        assert allowed == {
+            "search_logs",
+            "summarize_errors",
+            "get_surrounding_logs",
+            "inspect_record",
+            "filter_attributes",
+        }
         q = next(actions)
         return model(
             hypothesis="Check logs",
@@ -181,7 +179,8 @@ def test_planner_can_drill_down_without_repeating(monkeypatch):
         Tool.search_logs,
         Tool.get_surrounding_logs,
     ]
-    assert len(report.evidence) == 7 and report.stop == "inconclusive"
+    assert len(report.preview_refs) == 8
+    assert len(report.evidence) == 15 and report.stop == "inconclusive"
 
 
 def test_cannot_count_two_metric_operations_as_independent_sources(index):

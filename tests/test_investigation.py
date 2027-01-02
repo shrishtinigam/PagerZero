@@ -102,6 +102,18 @@ def scripted(monkeypatch, decisions, verdicts, **limits):
 first = [query("logs"), query("metrics"), propose(logs, metric)]
 
 
+def test_preview_proposal_still_requires_review(monkeypatch):
+    refs = ["auth/logs/raw-3-0", "auth/metrics/raw-6-0"]
+    report = scripted(
+        monkeypatch,
+        [propose(*refs), query("deployments"), propose(*refs, change)],
+        [assessment(*refs, verdict="investigate"), assessment(*refs, change)],
+    )
+    assert report.stop == "completed"
+    assert [r.after_calls for r in report.reviews] == [0, 1]
+    assert report.finding.probable_root_cause == "Key rotation"
+
+
 def test_premature_proposal_replanned(monkeypatch):
     report = scripted(
         monkeypatch,
@@ -212,13 +224,23 @@ def test_split_usage_fallback():
 def test_pre_review_report_still_loads(monkeypatch):
     monkeypatch.setenv("PAGERZERO_MODE", "offline")
     data = asyncio.run(investigate_submission(alert)).model_dump(
-        exclude={"reviews", "termination_reason", "llm_calls"}
+        exclude={
+            "reviews",
+            "termination_reason",
+            "llm_calls",
+            "workspace",
+            "investigator_hypotheses",
+            "preview_refs",
+            "preview_coverage",
+        }
     )
     for call in data["calls"]:
         del call["rationale"]
         call["query"] = {"source": "logs", "contains": ""}
     restored = Report.model_validate(data)
     assert not restored.reviews and restored.calls[0].rationale == ""
+    assert not restored.workspace and not restored.investigator_hypotheses
+    assert not restored.preview_refs and not restored.preview_coverage
 
 
 @pytest.mark.parametrize("mode", ["openai", "groq"])
@@ -249,6 +271,16 @@ def test_real_sdk_review_budget(monkeypatch, mode, limits, expected_calls, reaso
         if schema["name"] == "review":
             fields = schema["schema"]["$defs"]["Hypothesis"]["properties"]
             assert set(fields["supporting"]["items"]["enum"]) == {
+                *(
+                    f"auth/{source}/raw-{i}-0"
+                    for source, count in (
+                        ("logs", 3),
+                        ("metrics", 6),
+                        ("deployments", 2),
+                        ("history", 1),
+                    )
+                    for i in range(1, count + 1)
+                ),
                 "auth/logs/1",
                 "auth/logs/2",
                 logs,
