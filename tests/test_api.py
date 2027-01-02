@@ -164,7 +164,6 @@ def test_dynamic_planner(monkeypatch, forged):
             feedback="Confirmed",
             recommended=[],
             primary=Support(
-                status="supported",
                 supporting=finding.references,
                 contradicting=[],
                 questions=[],

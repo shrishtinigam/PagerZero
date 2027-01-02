@@ -4,6 +4,7 @@ import json
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from . import config
 from .analysis import AnalysisQuery
@@ -90,7 +91,6 @@ class Support(BaseModel):
     """Assess evidence without giving the reviewer an editable primary claim."""
 
     model_config = ConfigDict(extra="forbid")
-    status: Literal["proposed", "supported", "weakened", "rejected"]
     supporting: list[str]
     contradicting: list[str]
     questions: list[Text]
@@ -99,6 +99,7 @@ class Support(BaseModel):
 class Hypothesis(Support):
     """One version of a candidate explanation, identified across reviews by ID."""
 
+    status: Literal["proposed", "supported", "weakened", "rejected"]
     id: Text
     claim: Text
 
@@ -116,6 +117,25 @@ class Verdict(BaseModel):
     verdict: Literal["accept", "investigate", "inconclusive"]
     feedback: Text
     recommended: list[Source]
+
+    @model_validator(mode="after")
+    def consistent_decision(self) -> Self:
+        """Require the evidence assessment to explain the requested transition."""
+        if self.verdict == "accept":
+            if (
+                not self.primary.supporting
+                or self.primary.questions
+                or self.primary.contradicting
+                or any(h.status == "supported" for h in self.alternatives)
+            ):
+                raise PydanticCustomError("conflicting_accept", "Unresolved acceptance")
+        elif not self.primary.questions:
+            raise PydanticCustomError("missing_gap", "Specify the unresolved question")
+        if bool(self.recommended) != (self.verdict == "investigate"):
+            raise PydanticCustomError(
+                "source_conflict", "Inconsistent follow-up sources"
+            )
+        return self
 
 
 class Review(BaseModel):

@@ -440,9 +440,7 @@ async def investigate(
             probable_root_cause=None,
             references=[],
             alternatives=["Insufficient evidence to distinguish causes"],
-            remediation=snapshot["reviews"][-1].feedback
-            if stop == "inconclusive" and snapshot["reviews"]
-            else "Review the trace and collect additional evidence.",
+            remediation="Review the trace and collect additional evidence before making changes.",
         )
     split_known = (
         budget.usage_complete

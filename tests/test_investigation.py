@@ -57,12 +57,11 @@ def assessment(*refs, verdict="accept", contradiction=None, proposal_id="P1"):
         symptom="JWT rejection",
         verdict=verdict,
         feedback="Verify release change",
-        recommended=[Source.deployments],
+        recommended=[Source.deployments] if verdict == "investigate" else [],
         primary=Support(
-            status="supported" if verdict == "accept" else "weakened",
             supporting=list(refs),
             contradicting=[contradiction] if contradiction else [],
-            questions=[],
+            questions=[] if verdict == "accept" else ["What triggered the failure?"],
         ),
         alternatives=[
             Hypothesis(
@@ -143,7 +142,13 @@ def test_conflict_blocks_acceptance(monkeypatch):
         ],
         [
             assessment(logs, change, verdict="investigate"),
-            assessment(logs, change, contradiction=metric, proposal_id="P2"),
+            assessment(
+                logs,
+                change,
+                verdict="investigate",
+                contradiction=metric,
+                proposal_id="P2",
+            ),
         ],
         limit=3,
     )
@@ -166,7 +171,11 @@ def test_verified_extra_citations_are_published_only_after_review(monkeypatch):
 
 def test_extra_citation_cannot_override_contradiction(monkeypatch):
     review = assessment(
-        logs, metric, "auth/metrics/raw-4-0", contradiction="auth/logs/raw-2-0"
+        logs,
+        metric,
+        "auth/metrics/raw-4-0",
+        verdict="investigate",
+        contradiction="auth/logs/raw-2-0",
     )
     report = scripted(monkeypatch, first, [review], limit=2)
     assert report.reviews[0].verdict == "investigate"
@@ -238,6 +247,98 @@ def test_insufficient_evidence(monkeypatch):
         monkeypatch, first, [assessment(logs, metric, verdict="inconclusive")]
     )
     assert report.stop == "inconclusive" and not report.finding.probable_root_cause
+
+    assert report.reviews[-1].feedback == "Verify release change"
+    assert report.finding.remediation != report.reviews[-1].feedback
+    assert "collect additional evidence" in report.finding.remediation
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["contradiction", "alternative", "question", "empty_support", "source_conflict"],
+)
+def test_inconsistent_acceptance_is_rejected(problem):
+    payload = assessment(logs, metric).model_dump()
+    if problem == "contradiction":
+        payload["primary"]["contradicting"] = [change]
+    elif problem == "alternative":
+        payload["alternatives"][0]["status"] = "supported"
+    elif problem == "question":
+        payload["primary"]["questions"] = ["What changed?"]
+    elif problem == "empty_support":
+        payload["primary"]["supporting"] = []
+    else:
+        payload["recommended"] = ["logs"]
+    with pytest.raises(ValueError, match="conflicting_accept|source_conflict"):
+        Verdict.model_validate(payload)
+
+
+@pytest.mark.parametrize("outcome", ["corrected", "repeated", "limit"])
+def test_unsupported_abstention_needs_clarification(monkeypatch, outcome):
+    import json
+
+    import httpx
+
+    monkeypatch.setenv("PAGERZERO_MODE", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "mock")
+    refs = ["auth/logs/raw-3-0", "auth/deployments/raw-2-0"]
+    accepted = assessment(*refs).model_dump(mode="json")
+    inconsistent = dict(
+        accepted, verdict="inconclusive", feedback="Supported without objections"
+    )
+    replies = iter(
+        [
+            propose(*refs).model_dump(mode="json"),
+            inconsistent,
+            accepted if outcome == "corrected" else inconsistent,
+        ]
+    )
+    requests = []
+
+    async def send(self, request, **kwargs):
+        requests.append(json.loads(request.content)["messages"])
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(next(replies)),
+                        },
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 30,
+                    "completion_tokens": 20,
+                    "total_tokens": 50,
+                },
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    result = asyncio.run(
+        investigate_submission(alert, llm_limit=2 if outcome == "limit" else 3)
+    )
+    issue = result.inference_issues[0]
+    assert issue.code == "missing_gap" and issue.stage == "verifier"
+    assert result.tokens == 50 * len(requests)
+    if outcome == "limit":
+        assert len(requests) == 2 and result.stop == "limit"
+    else:
+        assert len(requests) == 3
+        assert "primary.questions" in requests[-1][-1]["content"]
+        assert requests[-1][1] == requests[1][1]
+    if outcome == "corrected":
+        assert issue.outcome == "recovered" and result.stop == "completed"
+        assert result.reviews[0].candidates[0].status == "supported"
+    else:
+        assert not result.finding.probable_root_cause and not result.reviews
+        if outcome == "repeated":
+            assert result.stop == "invalid_response"
 
 
 def test_duplicate_and_subset_queries_stall(monkeypatch):
@@ -355,7 +456,7 @@ def test_real_sdk_review_budget(monkeypatch, mode, limits, expected_calls, reaso
         requests.append(schema["name"])
         if schema["name"] == "verdict":
             fields = schema["schema"]["$defs"]["Support"]["properties"]
-            assert "claim" not in fields
+            assert "claim" not in fields and "status" not in fields
             assert schema["schema"]["properties"]["proposal_id"]["enum"] == ["P1"]
             assert set(fields["supporting"]["items"]["enum"]) == {
                 *(

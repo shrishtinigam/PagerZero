@@ -121,9 +121,15 @@ def _repair(issue: InferenceIssue) -> str:
         )
     else:
         action = (
-            "Copy proposal_id exactly. Assess primary without id or claim. "
+            "Copy proposal_id exactly. Assess primary without status, id or claim. "
             "Use distinct alternative IDs and only supplied evidence refs."
         )
+        if issue.code == "missing_gap":
+            action = "What material question prevents acceptance? Put it in primary.questions or reassess the verdict against the evidence."
+        elif issue.code == "conflicting_accept":
+            action = "Acceptance requires support, no competing supported cause and no unresolved primary questions or contradictions. Reassess without discarding objections."
+        elif issue.code == "source_conflict":
+            action = "Recommend available sources only for investigate. Use [] for accept or inconclusive."
     return f"Retry. Correct {detail}. {action} Return one concise JSON object with all required fields."
 
 
@@ -205,7 +211,13 @@ async def complete[T: BaseModel](
                         getattr(choice.message, "content", None) or ""
                     )
                 except ValidationError as exc:
-                    code = "validation_error"
+                    kind = exc.errors(include_input=False)[0]["type"]
+                    code = (
+                        kind
+                        if kind
+                        in {"missing_gap", "conflicting_accept", "source_conflict"}
+                        else "validation_error"
+                    )
                     fields = _fields(exc, schema)
                 else:
                     if previous:

@@ -4,6 +4,18 @@
 
 The trigger scorer now recognizes both formatted tool citations and raw pages from the same labeled row. A matching reference alone does not verify every claim in a diagnosis.
 
+## Verifier follow-up · 2027-01-02
+
+We repeated only the three misses from the targeted replay once each on Groq `qwen/qwen3.8-27b` at `low`. All three passed the trigger or abstention check. The planner ran again, so this small sample cannot isolate the verifier change or estimate overall accuracy.
+
+| Case | Decision | Attempts | Reported tokens | Latency |
+|---|---|---:|---:|---:|
+| Checkout | Accepted the pool limit reduction from 40 to 4 | 2 | 3,745 | 5.79 s |
+| Export | Abstained because the backing device and utilization of `/spool` were unknown | 2 | 3,974 | 4.54 s |
+| Gateway | Requested a check of the expiry time, then accepted certificate expiry after the planner removed the unsupported time range | 5 | Incomplete | 13.16 s |
+
+No tools ran. Gateway revised its claim using existing evidence. Groq rejected one planner response missing `hypothesis` and `query`. The retry succeeded. Estimated cost from returned usage was $0.0268, excluding any unreported usage. Mean latency was 7.83 s. No verifier repairs were needed in these three runs. Mocked tests exercise correction, repeated inconsistency and budget exhaustion.
+
 ## Targeted Groq replay · 2027-01-02
 
 At `481b3db`, the full paired run scored 5/9 at `none` and 3/9 at `low`. Seven runs ended with invalid responses and one with an invalid review. The original reports lacked the rejected fields. We corrected conflicting tool argument instructions, added field-specific repairs and allowed the verifier to cite additional observed evidence.

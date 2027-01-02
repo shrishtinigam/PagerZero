@@ -2,6 +2,8 @@
 
 ## 2027-01-02 - [Investigation sessions (#7)](https://github.com/shrishtinigam/PagerZero/pull/7)
 
+- [FIX] The verifier makes one decision per proposal. Conflicting evidence, unexplained abstentions and inconsistent follow-up requests trigger a bounded clarification.
+- [FIX] Inconclusive reports no longer present verifier feedback as remediation.
 - [BREAKING] `POST /incidents` requires telemetry or attachments. Service-only requests now return 422. Send fixture JSON explicitly from the client.
 - [FIX] Planner instructions now match the permitted arguments for each tool.
 - [FIX] Preserve additional verified citations in the final report and retain the original proposal in review history.

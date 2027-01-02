@@ -101,9 +101,7 @@ def test_verified_preview_only(online, monkeypatch, kind):
             verdict="accept",
             feedback="confirmed",
             recommended=[],
-            primary=Support(
-                status="supported", supporting=refs, contradicting=[], questions=[]
-            ),
+            primary=Support(supporting=refs, contradicting=[], questions=[]),
             alternatives=[
                 candidate([], "rejected").model_copy(
                     update={"id": "alt", "claim": "Vendor failure"}
@@ -158,7 +156,6 @@ def test_review_receives_concerns_without_notes_or_investigator_verdict(
         return Verdict(
             proposal_id=context["proposal_id"],
             primary=Support(
-                status="weakened",
                 supporting=refs,
                 contradicting=[conflict],
                 questions=primary["questions"],
