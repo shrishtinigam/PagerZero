@@ -35,8 +35,10 @@ python -m uvicorn pagerzero.api:app --reload
 [Swagger UI](http://127.0.0.1:8000/docs) · `POST /incidents` · `GET /incidents/{report_id}`
 
 ```json
-{"service": "checkout", "description": "Checkout requests timing out"}
+{"service": "checkout", "description": "Checkout requests timing out", "telemetry": [{"source": "logs", "data": [{"message": "Connection timed out"}]}]}
 ```
+
+Supply `telemetry` or `artifacts`. To try a bundled case from the repository, run `curl --json @fixtures/synthetic/auth.json http://127.0.0.1:8000/incidents`.
 
 ## Providers
 

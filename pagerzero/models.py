@@ -160,6 +160,17 @@ class ArtifactOrigin(BaseModel):
     sha256: str
 
 
+class InferenceIssue(BaseModel):
+    """Safe metadata for a failed inference attempt, without prompt or output text."""
+
+    stage: Literal["planner", "verifier"]
+    call: int
+    attempt: int
+    code: str
+    fields: list[str]
+    outcome: Literal["failed", "retried", "recovered"] = "failed"
+
+
 class Report(BaseModel):
     """Capture the incident, final finding, stop reason and execution trace."""
 
@@ -187,6 +198,7 @@ class Report(BaseModel):
     tokens: int | None
     reviews: list[Assessment] = Field(default_factory=list)
     llm_calls: int = 0
+    inference_issues: list[InferenceIssue] = Field(default_factory=list)
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     truncated_completions: int = 0

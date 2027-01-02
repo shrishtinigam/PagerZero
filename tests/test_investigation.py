@@ -4,12 +4,12 @@ import asyncio
 
 import pytest
 
+from evaluation.fixtures import samples
 from pagerzero import agent
 from pagerzero.analysis import AnalysisQuery
 from pagerzero.dataset import investigate_submission
 from pagerzero.inference import Budget, Exhausted
 from pagerzero.models import Decision, Finding, Hypothesis, Report, Support, Verdict
-from pagerzero.sandbox import samples
 from pagerzero.telemetry import Source
 
 alert = samples["auth"]
@@ -152,9 +152,31 @@ def test_conflict_blocks_acceptance(monkeypatch):
     assert report.finding.probable_root_cause is None
 
 
+def test_verified_extra_citations_are_published_only_after_review(monkeypatch):
+    extra = "auth/metrics/raw-4-0"
+    report = scripted(monkeypatch, first, [assessment(logs, metric, extra, extra)])
+    assert report.stop == "completed"
+    assert report.reviews[0].proposal.references == [logs, metric]
+    assert report.finding.references == [logs, metric, extra]
+    assert (
+        report.finding.probable_root_cause
+        == report.reviews[0].proposal.probable_root_cause
+    )
+
+
+def test_extra_citation_cannot_override_contradiction(monkeypatch):
+    review = assessment(
+        logs, metric, "auth/metrics/raw-4-0", contradiction="auth/logs/raw-2-0"
+    )
+    report = scripted(monkeypatch, first, [review], limit=2)
+    assert report.reviews[0].verdict == "investigate"
+    assert not report.finding.references and not report.finding.probable_root_cause
+
+
 def test_wrong_proposal_id_cannot_approve_finding(monkeypatch):
     report = scripted(monkeypatch, first, [assessment(logs, metric, proposal_id="P9")])
     assert report.stop == "invalid_evidence"
+    assert report.inference_issues[-1].fields == ["proposal_id"]
     assert not report.finding.probable_root_cause
 
 

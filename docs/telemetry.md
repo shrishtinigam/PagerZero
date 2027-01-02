@@ -2,7 +2,7 @@
 
 ## Ingestion
 
-POST /incidents accepts inline batches. Omit both `telemetry` and [artifacts](artifacts.md) to select a bundled demo by service. Supplied data always takes precedence.
+POST /incidents accepts inline batches. Supply `telemetry`, [artifacts](artifacts.md) or both. Service names never load data.
 
 ```json
 {

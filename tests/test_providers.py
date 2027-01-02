@@ -6,11 +6,31 @@ import json
 import httpx
 import pytest
 
+from evaluation.fixtures import samples
 from pagerzero import config
+from pagerzero.analysis import Tool
 from pagerzero.dataset import investigate_submission as investigate
-from pagerzero.sandbox import samples
+from pagerzero.inference import _provider_fields
+from pagerzero.models import Decision
+from pagerzero.planners import _decision_format
 
 alert = samples["checkout"]
+
+
+def test_strict_rejection_explains_compact_tool_arguments():
+    _, schema = _decision_format([], 1, (Tool.read_artifact, Tool.get_deployments))
+    rejected = {
+        "hypothesis": "Check changes",
+        "query": {"tool": "get_deployments", "service": "", "term": "", "level": ""},
+        "finding": None,
+        "notes": None,
+        "hypothesis_updates": None,
+    }
+    # Local defaults make this parseable, but the provider rejects its shape.
+    Decision.model_validate(rejected)
+    assert _provider_fields(
+        {"failed_generation": json.dumps(rejected)}, Decision, schema
+    ) == ["query.offset (missing)", "query.level (unused)"]
 
 
 @pytest.fixture(params=["openai", "groq"])
@@ -66,6 +86,14 @@ def test_provider(provider, case, stop, monkeypatch):
                     "error": {
                         "code": "json_validate_failed",
                         "message": "private error",
+                        "failed_generation": json.dumps(
+                            {
+                                "hypothesis": "private incident",
+                                "query": None,
+                                "finding": "invalid",
+                                "private_key": "secret",
+                            }
+                        ),
                     }
                 },
             )
@@ -120,6 +148,18 @@ def test_provider(provider, case, stop, monkeypatch):
     assert len(sent) == (2 if retry else 1)
     if retry:
         assert "Retry" in json.loads(sent[1].content)["messages"][-1]["content"]
+    if case in ("rejected_json", "repair"):
+        issue = report.inference_issues[0]
+        assert issue.stage == "planner" and issue.call == issue.attempt == 1
+        assert any(field.startswith("finding") for field in issue.fields)
+        retry_prompt = json.loads(sent[1].content)["messages"][-1]["content"]
+        assert "finding (" in retry_prompt and "notes" in retry_prompt
+        assert "private" not in retry_prompt + report.model_dump_json()
+        if case == "repair":
+            assert issue.outcome == "recovered"
+        else:
+            assert issue.code == "json_validate_failed"
+            assert [i.outcome for i in report.inference_issues] == ["retried", "failed"]
     request = sent[0]
     assert str(request.url) == urls[provider]
     assert request.headers["authorization"] == "Bearer mock-" + provider

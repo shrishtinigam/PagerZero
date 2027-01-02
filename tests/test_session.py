@@ -7,6 +7,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import ValidationError
 
 from benchmark import supported
+from evaluation.fixtures import samples
 from pagerzero import config, planners, verification
 from pagerzero.analysis import AnalysisQuery
 from pagerzero.dataset import Submission, investigate_submission
@@ -19,7 +20,6 @@ from pagerzero.models import (
     Support,
     Verdict,
 )
-from pagerzero.sandbox import samples
 from pagerzero.session import preview, revise
 
 

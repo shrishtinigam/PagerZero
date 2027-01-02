@@ -8,7 +8,7 @@ PagerZero investigates an alert using evidence supplied by the caller. A complet
 
 ```mermaid
 flowchart TD
-    A["POST /incidents"] --> B["Validate submission or select demo"]
+    A["POST /incidents"] --> B["Validate submitted evidence"]
     B --> C["Temporary telemetry index and file snapshots"]
     C --> S["Initialize session and register online preview evidence"]
     S --> D["Plan"]
@@ -31,7 +31,7 @@ The diagram shows the API path. Python callers can run [investigate_submission](
 
 | Responsibility | Implementation | Behavior today |
 |---|---|---|
-| Input | [api.py](../pagerzero/api.py), [dataset.py](../pagerzero/dataset.py), [sandbox.py](../pagerzero/sandbox.py) | Accept inline data. Use a service demo only when both telemetry and attachments are omitted. Only local Python callers can supply paths. |
+| Input | [api.py](../pagerzero/api.py), [dataset.py](../pagerzero/dataset.py) | Require caller-supplied telemetry or attachments. Service names are labels. Only local Python callers can supply paths. |
 | Mapped records | [ingestion.py](../pagerzero/ingestion.py), [analysis.py](../pagerzero/analysis.py) | Map JSON, JSONL and CSV fields, retain original parsed rows, build searchable tables and expose available tools. |
 | Files | [artifacts.py](../pagerzero/artifacts.py), [pdf.py](../pagerzero/pdf.py) | Snapshot originals, checksum bytes and expose UTF-8 text or extracted PDF text through a bounded inventory and paged reads. |
 | Session | [session.py](../pagerzero/session.py), [agent.py](../pagerzero/agent.py) | Register visible evidence, apply investigator edits and checkpoint graph state in memory. |
@@ -44,7 +44,7 @@ The diagram shows the API path. Python callers can run [investigate_submission](
 1. **Discover.** The first online request includes incident metadata, available operations, services, field names and bounded samples. Small files can fit in full. Larger inputs may show only selected rows, columns or shortened text.
 2. **Collect.** A tool returns observations with references and text. The graph records the query, rationale, latency and references. It deduplicates evidence by reference.
 3. **Replan.** Each model request receives explicit context. Later planner calls get compact inventory, collected evidence, query history, hypotheses and review feedback. Complete observations remain available across turns. Partial preview fragments drop out after a tool call.
-4. **Verify.** The graph checks that citations exist. A proposed cause needs support from at least two distinct origins by default. The reviewer must support the primary hypothesis with cited evidence including a log, metric, trace or attachment. Unresolved questions or contradictions prevent acceptance.
+4. **Verify.** The graph checks that citations exist. A proposed cause needs support from at least two distinct origins by default. The reviewer must support the primary hypothesis with cited evidence including a log, metric, trace or attachment. Unresolved material questions or contradictions prevent acceptance. The verifier may add valid supporting observations for the same proposal. The final finding merges those citations, while the review stores the original proposal unchanged.
 
 **Example.** In the [auth fixture](../fixtures/synthetic/auth.json), `auth/logs/raw-3-0` shows the rejected key and `auth/deployments/raw-2-0` shows the signer change. The planner can cite both immediately. A diagnosis with zero tool calls still requires a separate review. A stale validator cache remains a hypothesis until supported.
 
@@ -79,6 +79,6 @@ Mapped records use an inclusive start and exclusive end. Explicit windows exclud
 
 - [config.json](../pagerzero/config.json) sets the soft investigation token limit and per-call output cap. Provider usage across planning, verification and repairs counts toward the threshold. The crossing response remains usable. Missing usage blocks further calls.
 - [config.py](../pagerzero/config.py) defines preview, paging, time, tool, call and validation limits. Preview byte limits control input size independently of token accounting.
-- [Synthetic inputs](../fixtures/synthetic/) use the submission contract. The [RCAEval adapter](../evaluation/rcaeval.py) maps external data outside application code. Keep expected diagnoses and scoring rules outside investigator context.
+- The [evaluation loader](../evaluation/fixtures.py) submits [synthetic inputs](../fixtures/synthetic/) through the public contract. Production images contain no fixtures, labels or scoring code. The [RCAEval adapter](../evaluation/rcaeval.py) maps external data outside application code. Keep expected diagnoses and scoring rules outside investigator context.
 
 See [setup](setup.md), [telemetry](telemetry.md), [files](artifacts.md) and [benchmark results](investigation.md) for examples and measurements.

@@ -24,6 +24,7 @@ These are open questions and experiments. Phase labels connect issues to the roa
 
 - Compare full history, structured memory and adaptive compaction with recoverable evidence. Track missed facts, repeated calls, latency, cost and accuracy.
 - Compare Qwen reasoning levels with fixed budgets. Check completion truncation and prompt overhead before attributing changes to reasoning quality.
+- Check for disagreements between structured verdicts, candidate status and feedback. Test claims that infer missing infrastructure or treat a past incident as proof of a current condition. See the [targeted replay](investigation.md).
 - Test verification against misleading clues and downstream symptoms. Evaluate new systems with held-out incidents and check for shortcuts caused by benchmark formatting.
 - Compare a general-purpose agent and PagerZero under matched constraints when affordable.
 - Offer a human-confirmed incident report with timeline, citations, charts and remediation after the initial diagnosis.

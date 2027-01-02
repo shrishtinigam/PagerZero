@@ -2,7 +2,26 @@
 
 [Latest paired Groq results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
 
-The runs below predate direct preview citations. The trigger scorer now recognizes both formatted tool citations and raw pages from the same labeled row. A matching reference alone does not verify every claim in a diagnosis.
+The trigger scorer now recognizes both formatted tool citations and raw pages from the same labeled row. A matching reference alone does not verify every claim in a diagnosis.
+
+## Targeted Groq replay · 2027-01-02
+
+At `481b3db`, the full paired run scored 5/9 at `none` and 3/9 at `low`. Seven runs ended with invalid responses and one with an invalid review. The original reports lacked the rejected fields. We corrected conflicting tool argument instructions, added field-specific repairs and allowed the verifier to cite additional observed evidence.
+
+We repeated only those eight failures once with the original settings on Groq `qwen/qwen3.8-27b`. All eight returned valid reports without format repairs, truncation or budget stops. The original validation failures did not recur, so their exact causes remain unconfirmed.
+
+| Case | Effort | Result | Review finding |
+|---|---|---|---|
+| Auth | none | Match | Found signer rotation. The current JWKS refresh failure was inferred from history. |
+| Export | none | Correct abstention | Follow-up review ended inconclusive. |
+| Catalog | low | Match | Identified the cache capacity reduction. |
+| Checkout | low | Miss | Feedback endorsed the pool reduction but the structured verdict was inconclusive. |
+| Export | low | Miss | Accepted a separate full mount without mount-specific measurements. |
+| Gateway | low | Miss | Feedback endorsed certificate expiry but the verdict was inconclusive and a competing cause was marked supported. |
+| Search | low | Correct abstention | Planner abstained directly. |
+| Worker | low | Match | Identified the deployment change. |
+
+Five of eight passed the trigger or abstention check. A match can still contain unsupported details. PagerZero follows the structured verdict even when feedback disagrees. The replay used 17 model calls, zero tool calls, 32,397 reported tokens and 4.56 s mean latency. Estimated cost was $0.0485 using [Groq rates](https://console.groq.com/docs/models). This selected subset cannot establish overall accuracy or a change from baseline. No RCAEval cases ran.
 
 ## PR #4 baseline
 

@@ -2,7 +2,6 @@ FROM python:3.12-slim AS runtime
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && mkdir /data && chown 10001 /data
-COPY fixtures/synthetic ./fixtures/synthetic
 COPY pagerzero ./pagerzero
 ENV PAGERZERO_DB=/data/pagerzero.sqlite3
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -12,6 +11,8 @@ FROM runtime AS test
 USER root
 COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
+COPY fixtures/synthetic ./fixtures/synthetic
+COPY evaluation/fixtures.py ./evaluation/
 COPY tests ./tests
 COPY docs/telemetry.md ./docs/telemetry.md
 COPY benchmark.py evaluate.py ./

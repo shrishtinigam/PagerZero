@@ -15,7 +15,9 @@ Investigator concerns are unverified leads. Independently check their questions 
 Include material unresolved objections in primary.questions or primary.contradicting and request investigation.
 Explain in feedback why any important competing explanation does or does not change the verdict.
 Use distinct candidate IDs. Never list the same ref for and against one claim. Use exact observed references only. Use [] if none. History alone cannot demonstrate current failure. Separate the symptom from the causal trigger.
-Accept only if the proposed cause explains the incident, has {config.MIN_SOURCES} independent cited sources,
+Use any observed references supporting the same cause, including evidence omitted from the proposal.
+If the data shows no demonstrated failure, do not infer an alert malfunction from silence. Return inconclusive when checks are exhausted.
+Accept only if the proposed cause explains an observed failure, has {config.MIN_SOURCES} independent cited sources,
 and no material contradiction or unresolved question remains. Mark it supported with empty
 questions and contradicting lists. Do not mark a competing explanation supported too.
 An anomaly or failure code alone does not establish what changed. If a release could explain
@@ -153,7 +155,6 @@ def check_review(
         or primary.contradicting
         or primary.questions
         or not valid_refs(primary.supporting, rows, True)
-        or not set(primary.supporting) <= set(finding.references)
         or not any(
             ref.split("/")[1] in ("logs", "metrics", "traces", "artifacts")
             for ref in primary.supporting
@@ -163,7 +164,7 @@ def check_review(
         return review.model_copy(
             update={
                 "verdict": "investigate",
-                "feedback": "Resolve contradictions, competing explanations or missing support and cite the evidence in the finding. "
+                "feedback": "Resolve contradictions, competing explanations or missing independent support. "
                 + review.feedback[: config.FEEDBACK_CHARS],
             }
         )

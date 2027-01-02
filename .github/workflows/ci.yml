@@ -44,9 +44,10 @@ jobs:
             curl -fsS --retry 10 --retry-delay 2 --retry-all-errors \
               --max-time 5 "$url/openapi.json" -o /dev/null
           }
+          docker run --rm --network none pagerzero sh -ec 'test ! -e /app/fixtures && test ! -e /app/evaluation'
           start_api
           status=$(curl -sS --max-time 40 -o report.json -w '%{http_code}' \
-            --json '{"service":"auth","description":"Users cannot sign in"}' "$url/incidents")
+            --json @fixtures/synthetic/auth.json "$url/incidents")
           test "$status" = 201
           jq -e '
             .mode == "offline" and .stop == "inconclusive" and .service == "auth"

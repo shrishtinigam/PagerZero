@@ -4,8 +4,8 @@ import asyncio
 import json
 from pathlib import Path
 
+from evaluation.fixtures import samples
 from pagerzero.dataset import investigate_submission
-from pagerzero.sandbox import samples
 
 labels_path = Path(__file__).parent / "evaluation/synthetic/ground_truth.json"
 ground_truth = json.loads(labels_path.read_text(encoding="utf8"))

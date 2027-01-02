@@ -2,6 +2,10 @@
 
 ## 2027-01-02 - [Investigation sessions (#7)](https://github.com/shrishtinigam/PagerZero/pull/7)
 
+- [BREAKING] `POST /incidents` requires telemetry or attachments. Service-only requests now return 422. Send fixture JSON explicitly from the client.
+- [FIX] Planner instructions now match the permitted arguments for each tool.
+- [FIX] Preserve additional verified citations in the final report and retain the original proposal in review history.
+- [NEW] Reports include sanitized inference errors and retry outcomes. Repair requests identify the affected schema fields when available.
 - [NEW] Investigations keep named Markdown or JSON notes, optional hypothesis revisions and in-memory LangGraph checkpoints under one report ID.
 - [NEW] Online investigations can cite complete preview rows and file pages directly. Reports show preview references and coverage.
 - [UPDATE] Saved reports can include full small files and investigator notes after temporary inputs are deleted. Older reports remain readable.

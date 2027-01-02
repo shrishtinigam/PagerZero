@@ -112,7 +112,9 @@ def test_mixed_payload_filters_mapped_rows():
         assert "excluded" not in view and "included" in view and "External note" in view
 
 
-def test_api_files_replace_demo_and_cannot_open_server_paths(monkeypatch, tmp_path):
+def test_api_uses_only_supplied_files_and_cannot_open_server_paths(
+    monkeypatch, tmp_path
+):
     monkeypatch.setenv("PAGERZERO_MODE", "offline")
     monkeypatch.setenv("PAGERZERO_DB", str(tmp_path / "test.db"))
     client = TestClient(app)

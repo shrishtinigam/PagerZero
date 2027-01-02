@@ -30,6 +30,7 @@ from .models import (
     Finding,
     Hypothesis,
     Incident,
+    InferenceIssue,
     Note,
     Report,
 )
@@ -273,6 +274,23 @@ async def investigate(
         try:
             review = check_review(result, finding, rows, proposal_id)
         except ValueError:
+            if result.proposal_id != proposal_id:
+                problem = "proposal_id"
+            elif len({proposal_id, *(h.id for h in result.alternatives)}) != 1 + len(
+                result.alternatives
+            ):
+                problem = "alternatives.id"
+            else:
+                problem = "supporting/contradicting"
+            budget.issues.append(
+                InferenceIssue(
+                    stage="verifier",
+                    call=budget.calls,
+                    attempt=budget.attempt,
+                    code="invalid_review",
+                    fields=[problem],
+                )
+            )
             return {
                 "stop": "invalid_evidence",
                 "reason": "invalid_review",
@@ -410,6 +428,13 @@ async def investigate(
     stop = snapshot["stop"]
     if stop == "completed" or snapshot["reason"] == "planner_abstained":
         finding = snapshot["decision"].finding
+        if stop == "completed":
+            support = snapshot["reviews"][-1].candidates[0].supporting
+            finding = finding.model_copy(
+                update={
+                    "references": list(dict.fromkeys([*finding.references, *support]))
+                }
+            )
     else:
         finding = Finding(
             probable_root_cause=None,
@@ -451,6 +476,7 @@ async def investigate(
         completion_tokens=budget.completion_tokens if split_known else None,
         truncated_completions=budget.truncated,
         llm_calls=budget.calls,
+        inference_issues=budget.issues,
         reviews=snapshot["reviews"],
         termination_reason=snapshot["reason"] or stop,
         latency_ms=(perf_counter() - start) * 1000,
