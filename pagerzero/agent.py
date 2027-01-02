@@ -37,7 +37,7 @@ from .planners import offline, online
 from .providers import PROVIDERS
 from .session import preview, revise
 from .telemetry import Evidence
-from .verification import check_review, valid_refs, verify
+from .verification import check_review, repeated_proposal, valid_refs, verify
 
 
 class State(TypedDict):
@@ -48,6 +48,7 @@ class State(TypedDict):
     artifacts: dict[str, ArtifactOrigin]
     workspace: dict[str, Note]
     investigator_hypotheses: dict[str, Hypothesis]
+    preview_registered: bool
     preview_refs: list[str]
     preview_coverage: dict[str, dict]
     usage: dict
@@ -107,6 +108,7 @@ async def investigate(
         },
         "workspace": {},
         "investigator_hypotheses": {},
+        "preview_registered": False,
         "preview_refs": [],
         "preview_coverage": {},
         "usage": asdict(budget),
@@ -123,6 +125,8 @@ async def investigate(
     client = None
     discovery = {}
     inventory = {}
+    prepared_rows: list[Evidence] = []
+    coverage = {}
 
     async def plan(state: State) -> dict:
         """Choose the next query or validate a final diagnosis.
@@ -134,15 +138,20 @@ async def investigate(
             Graph updates including a stop reason when planning ends.
         """
         remaining = limit - len(state["calls"])
+        rows = state["rows"]
+        registration = {}
         if client is None:
             decision = offline(
                 state["calls"], telemetry.tools, tuple(telemetry.artifacts.files)
             )
         else:
+            initial = not state["preview_registered"]
+            if initial:
+                rows = prepared_rows
             decision = await online(
                 client,
                 incident,
-                state["rows"],
+                rows,
                 state["calls"],
                 state["hypotheses"],
                 remaining,
@@ -153,7 +162,7 @@ async def investigate(
                 tools=telemetry.tools,
                 discovery={
                     **(discovery if not state["calls"] else inventory),
-                    "initial_coverage": state["preview_coverage"],
+                    "initial_coverage": coverage,
                     "workspace": [n.model_dump() for n in state["workspace"].values()],
                     "investigator_hypotheses": [
                         h.model_dump()
@@ -161,18 +170,26 @@ async def investigate(
                     ],
                 },
             )
+            if initial and decision is not None:
+                registration = {
+                    "preview_registered": True,
+                    "rows": rows,
+                    "preview_refs": [row.ref for row in rows],
+                    "preview_coverage": coverage,
+                }
         if decision is None:
             return {"stop": "invalid_response", "usage": asdict(budget)}
         try:
             edits = revise(
                 decision,
-                state["rows"],
+                rows,
                 state["workspace"],
                 state["investigator_hypotheses"],
             )
         except ValueError as exc:
             stalls = state["stalls"] + 1
             return {
+                **registration,
                 "usage": asdict(budget),
                 "stalls": stalls,
                 "decision": None,
@@ -180,6 +197,7 @@ async def investigate(
                 "stop": "invalid_response" if stalls >= config.STALL_LIMIT else "",
             }
         update = {
+            **registration,
             **edits,
             "usage": asdict(budget),
             "decision": decision,
@@ -193,6 +211,7 @@ async def investigate(
             ):
                 return {
                     "stop": "invalid_response",
+                    **registration,
                     "reason": "unavailable_source",
                     "usage": asdict(budget),
                 }
@@ -230,10 +249,12 @@ async def investigate(
             return {"stop": "invalid_evidence"}
         if not finding.probable_root_cause:
             return {"stop": "inconclusive", "reason": "planner_abstained"}
-        # A rejected proposal cannot become verified without new observations.
-        if state["reviews"] and state["reviews"][-1].after_calls == len(state["calls"]):
+        if repeated_proposal(
+            finding, state["reviews"], rows, state["calls"], state["preview_refs"]
+        ):
             return {"stop": "inconclusive", "reason": "stalled"}
-        review = await verify(
+        proposal_id = f"P{len(state['reviews']) + 1}"
+        result = await verify(
             client,
             provider,
             budget,
@@ -244,11 +265,13 @@ async def investigate(
             remaining,
             telemetry.sources,
             state["preview_coverage"],
+            proposal_id,
+            state["investigator_hypotheses"],
         )
-        if review is None:
+        if result is None:
             return {"stop": "invalid_response", "usage": asdict(budget)}
         try:
-            review = check_review(review, finding, rows)
+            review = check_review(result, finding, rows, proposal_id)
         except ValueError:
             return {
                 "stop": "invalid_evidence",
@@ -256,7 +279,10 @@ async def investigate(
                 "usage": asdict(budget),
             }
         assessment = Assessment(
-            **review.model_dump(), proposal=finding, after_calls=len(state["calls"])
+            **review.model_dump(),
+            proposal=finding,
+            proposal_id=proposal_id,
+            after_calls=len(state["calls"]),
         )
         update = {"usage": asdict(budget), "reviews": state["reviews"] + [assessment]}
         if review.verdict == "accept":
@@ -336,11 +362,8 @@ async def investigate(
                         timeout=seconds,
                     )
             if client is not None:
-                discovery, rows, coverage = await asyncio.to_thread(preview, telemetry)
-                snapshot.update(
-                    rows=rows,
-                    preview_refs=[r.ref for r in rows],
-                    preview_coverage=coverage,
+                discovery, prepared_rows, coverage = await asyncio.to_thread(
+                    preview, telemetry
                 )
                 inventory = {
                     k: v
@@ -401,7 +424,14 @@ async def investigate(
         and budget.tokens == budget.prompt_tokens + budget.completion_tokens
         and budget.tokens > 0
     )
+    # A rejected or timed-out request cannot tell us whether a provider saw the input.
+    preview_status = "not_requested"
+    if snapshot["preview_registered"]:
+        preview_status = "registered"
+    elif budget.calls:
+        preview_status = "invalid_response" if budget.responses else "unconfirmed"
     return Report(
+        preview_status=preview_status,
         id=investigation_id,
         artifacts=snapshot["artifacts"],
         preview_refs=snapshot["preview_refs"],

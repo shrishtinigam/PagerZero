@@ -10,7 +10,15 @@ from benchmark import supported
 from pagerzero import config, planners, verification
 from pagerzero.analysis import AnalysisQuery
 from pagerzero.dataset import Submission, investigate_submission
-from pagerzero.models import Decision, Finding, Hypothesis, Note, Report, Review
+from pagerzero.models import (
+    Decision,
+    Finding,
+    Hypothesis,
+    Note,
+    Report,
+    Support,
+    Verdict,
+)
 from pagerzero.sandbox import samples
 from pagerzero.session import preview, revise
 
@@ -84,13 +92,19 @@ def test_verified_preview_only(online, monkeypatch, kind):
             )
             return finding(refs)
         assert "workspace" not in context
-        return Review(
+        assert context["proposal_id"] == "P1"
+        assert schema["properties"]["proposal_id"]["enum"] == ["P1"]
+        assert "claim" not in schema["$defs"]["Support"]["properties"]
+        return Verdict(
+            proposal_id=context["proposal_id"],
             symptom="rejections",
             verdict="accept",
             feedback="confirmed",
             recommended=[],
-            candidates=[
-                candidate(refs, "supported"),
+            primary=Support(
+                status="supported", supporting=refs, contradicting=[], questions=[]
+            ),
+            alternatives=[
                 candidate([], "rejected").model_copy(
                     update={"id": "alt", "claim": "Vendor failure"}
                 ),
@@ -101,13 +115,66 @@ def test_verified_preview_only(online, monkeypatch, kind):
     monkeypatch.setattr(verification, "complete", complete)
     report = asyncio.run(investigate_submission(sub))
     assert report.stop == "completed" and not report.calls
-    assert calls == [Decision, Review]
+    assert calls == [Decision, Verdict]
+    assert report.reviews[0].candidates[0].claim == report.finding.probable_root_cause
     assert set(refs) <= set(report.preview_refs)
     if kind == "auth":
         assert supported("auth", report.finding)
         assert not supported(
             "auth", finding([refs[0], "auth/deployments/raw-1-0"]).finding
         )
+
+
+def test_review_receives_concerns_without_notes_or_investigator_verdict(
+    online, monkeypatch
+):
+    refs = ["auth/logs/raw-3-0", "auth/deployments/raw-2-0"]
+    conflict = "auth/metrics/raw-1-0"
+
+    async def complete(client, provider, budget, model, prompt, context, schema):
+        if model is Decision:
+            decision = finding(refs)
+            decision.notes = [
+                Note(name="draft", format="markdown", content="private scratch note")
+            ]
+            decision.hypothesis_updates = [
+                candidate(refs, "supported").model_copy(
+                    update={
+                        "questions": ["Is the cache stale?"],
+                        "contradicting": [conflict],
+                    }
+                ),
+                candidate([]).model_copy(
+                    update={"id": "H2", "claim": "Client clock drift"}
+                ),
+            ]
+            return decision
+        assert "private scratch note" not in str(context)
+        primary, competing = context["investigator_concerns"]
+        assert primary["questions"] == ["Is the cache stale?"]
+        assert primary["contradicting"] == [conflict]
+        assert "status" not in primary
+        assert competing["claim"] == "Client clock drift"
+        return Verdict(
+            proposal_id=context["proposal_id"],
+            primary=Support(
+                status="weakened",
+                supporting=refs,
+                contradicting=[conflict],
+                questions=primary["questions"],
+            ),
+            alternatives=[candidate([])],
+            symptom="JWT error",
+            verdict="inconclusive",
+            feedback="Check clock",
+            recommended=[],
+        )
+
+    monkeypatch.setattr(planners, "complete", complete)
+    monkeypatch.setattr(verification, "complete", complete)
+    report = asyncio.run(investigate_submission(samples["auth"]))
+    assert report.stop == "inconclusive"
+    assert report.reviews[0].candidates[0].questions == ["Is the cache stale?"]
 
 
 def test_preview_coverage_and_exact_pages(monkeypatch):

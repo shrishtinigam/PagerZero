@@ -8,7 +8,7 @@ from pagerzero import agent
 from pagerzero.analysis import AnalysisQuery
 from pagerzero.dataset import investigate_submission
 from pagerzero.inference import Budget, Exhausted
-from pagerzero.models import Decision, Finding, Hypothesis, Report, Review
+from pagerzero.models import Decision, Finding, Hypothesis, Report, Support, Verdict
 from pagerzero.sandbox import samples
 from pagerzero.telemetry import Source
 
@@ -51,21 +51,20 @@ def propose(*refs):
     )
 
 
-def assessment(*refs, verdict="accept", contradiction=None):
-    return Review(
+def assessment(*refs, verdict="accept", contradiction=None, proposal_id="P1"):
+    return Verdict(
+        proposal_id=proposal_id,
         symptom="JWT rejection",
         verdict=verdict,
         feedback="Verify release change",
         recommended=[Source.deployments],
-        candidates=[
-            Hypothesis(
-                id="A",
-                claim="Key change",
-                status="supported" if verdict == "accept" else "weakened",
-                supporting=list(refs),
-                contradicting=[contradiction] if contradiction else [],
-                questions=[],
-            ),
+        primary=Support(
+            status="supported" if verdict == "accept" else "weakened",
+            supporting=list(refs),
+            contradicting=[contradiction] if contradiction else [],
+            questions=[],
+        ),
+        alternatives=[
             Hypothesis(
                 id="B",
                 claim="Client issue",
@@ -85,9 +84,7 @@ def scripted(monkeypatch, decisions, verdicts, **limits):
     reviews = iter(verdicts)
 
     async def plan(*args, **kwargs):
-        if kwargs["reviews"] and not any(
-            c.query.source == Source.deployments for c in args[3]
-        ):
+        if kwargs["reviews"] and kwargs["reviews"][-1].after_calls == len(args[3]):
             assert "release" in kwargs["feedback"]
         return next(plans)
 
@@ -107,7 +104,10 @@ def test_preview_proposal_still_requires_review(monkeypatch):
     report = scripted(
         monkeypatch,
         [propose(*refs), query("deployments"), propose(*refs, change)],
-        [assessment(*refs, verdict="investigate"), assessment(*refs, change)],
+        [
+            assessment(*refs, verdict="investigate"),
+            assessment(*refs, change, proposal_id="P2"),
+        ],
     )
     assert report.stop == "completed"
     assert [r.after_calls for r in report.reviews] == [0, 1]
@@ -120,7 +120,7 @@ def test_premature_proposal_replanned(monkeypatch):
         first + [query("deployments"), propose(logs, metric, change)],
         [
             assessment(logs, metric, verdict="investigate"),
-            assessment(logs, metric, change),
+            assessment(logs, metric, change, proposal_id="P2"),
         ],
     )
     assert report.stop == "completed"
@@ -134,16 +134,75 @@ def test_premature_proposal_replanned(monkeypatch):
 def test_conflict_blocks_acceptance(monkeypatch):
     report = scripted(
         monkeypatch,
-        first + [query("deployments"), propose(logs, metric)],
         [
-            assessment(logs, metric, verdict="investigate"),
-            assessment(logs, metric, contradiction=change),
+            query("logs"),
+            query("deployments"),
+            propose(logs, change),
+            query("metrics"),
+            propose(logs, change),
+        ],
+        [
+            assessment(logs, change, verdict="investigate"),
+            assessment(logs, change, contradiction=metric, proposal_id="P2"),
         ],
         limit=3,
     )
     assert report.stop == "limit" and report.termination_reason == "tool_calls"
     assert report.reviews[-1].verdict == "investigate"
     assert report.finding.probable_root_cause is None
+
+
+def test_wrong_proposal_id_cannot_approve_finding(monkeypatch):
+    report = scripted(monkeypatch, first, [assessment(logs, metric, proposal_id="P9")])
+    assert report.stop == "invalid_evidence"
+    assert not report.finding.probable_root_cause
+
+
+def test_primary_claim_cannot_be_replaced():
+    payload = assessment(logs, metric).model_dump()
+    payload["primary"]["claim"] = "The database ran out of disk space"
+    with pytest.raises(ValueError, match="Extra inputs"):
+        Verdict.model_validate(payload)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        AnalysisQuery(tool="inspect_record", term="logs/3"),
+        AnalysisQuery(tool="search_logs", term="JWT"),
+        AnalysisQuery(tool="search_logs", term="missing"),
+    ],
+)
+def test_reread_does_not_unlock_another_review(monkeypatch, read):
+    refs = ["auth/logs/raw-3-0", "auth/deployments/raw-2-0"]
+    again = propose(*reversed(refs))
+    again.finding.probable_root_cause = "  JWT   REJECTION. "
+    report = scripted(
+        monkeypatch,
+        [
+            propose(*refs),
+            Decision(hypothesis="Check evidence", query=read, finding=None),
+            again,
+        ],
+        [assessment(*refs, verdict="investigate")],
+    )
+    assert report.termination_reason == "stalled"
+    assert len(report.reviews) == len(report.calls) == 1
+    assert not report.finding.probable_root_cause
+
+
+def test_revised_cause_can_use_existing_evidence(monkeypatch):
+    refs = ["auth/logs/raw-3-0", "auth/deployments/raw-2-0"]
+    second = propose(*refs)
+    second.finding.probable_root_cause = "Signer rotation changed key to k42"
+    report = scripted(
+        monkeypatch,
+        [propose(*refs), second],
+        [assessment(*refs, verdict="investigate"), assessment(*refs, proposal_id="P2")],
+    )
+    assert report.stop == "completed"
+    assert report.reviews[1].proposal_id == "P2"
+    assert report.reviews[1].candidates[0].claim == second.finding.probable_root_cause
 
 
 def test_fabricated_review_reference(monkeypatch):
@@ -185,6 +244,10 @@ def test_no_request_without_budget(monkeypatch, limits, reason):
     report = asyncio.run(investigate_submission(alert, **limits))
     assert report.stop == "limit" and report.termination_reason == reason
     assert report.llm_calls == 0
+    assert report.preview_status == "not_requested"
+    assert (
+        not report.evidence and not report.preview_refs and not report.preview_coverage
+    )
 
 
 def test_repair_cannot_exceed_budget():
@@ -268,8 +331,10 @@ def test_real_sdk_review_budget(monkeypatch, mode, limits, expected_calls, reaso
     async def send(self, request, **kwargs):
         schema = json.loads(request.content)["response_format"]["json_schema"]
         requests.append(schema["name"])
-        if schema["name"] == "review":
-            fields = schema["schema"]["$defs"]["Hypothesis"]["properties"]
+        if schema["name"] == "verdict":
+            fields = schema["schema"]["$defs"]["Support"]["properties"]
+            assert "claim" not in fields
+            assert schema["schema"]["properties"]["proposal_id"]["enum"] == ["P1"]
             assert set(fields["supporting"]["items"]["enum"]) == {
                 *(
                     f"auth/{source}/raw-{i}-0"
@@ -316,7 +381,7 @@ def test_real_sdk_review_budget(monkeypatch, mode, limits, expected_calls, reaso
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     result = asyncio.run(investigate_submission(alert, **limits))
-    assert requests == ["decision", "decision", "decision", "review"][:expected_calls]
+    assert requests == ["decision", "decision", "decision", "verdict"][:expected_calls]
     assert result.llm_calls == expected_calls and result.tokens == 50 * expected_calls
     if reason:
         assert result.stop == "limit" and result.termination_reason == reason
@@ -324,6 +389,10 @@ def test_real_sdk_review_budget(monkeypatch, mode, limits, expected_calls, reaso
     else:
         assert result.stop == "completed"
         assert result.reviews[0].proposal == result.finding
+        assert (
+            result.reviews[0].candidates[0].claim == result.finding.probable_root_cause
+        )
+        assert result.reviews[0].proposal_id == "P1"
         assert result.reviews[0].after_calls == 2
 
 
@@ -341,11 +410,11 @@ def test_no_confirmation_without_new_support(monkeypatch):
 def test_competing_evidence_cannot_be_ignored(monkeypatch, problem):
     review = assessment(logs, metric)
     if problem == "alternative":
-        review.candidates[1].status = "supported"
+        review.alternatives[0].status = "supported"
     elif problem == "duplicate_id":
-        review.candidates[1].id = review.candidates[0].id
+        review.alternatives[0].id = review.proposal_id
     else:
-        review.candidates[0].questions = ["What changed?"]
+        review.primary.questions = ["What changed?"]
     report = scripted(monkeypatch, first, [review], limit=2)
     assert report.stop == ("invalid_evidence" if problem == "duplicate_id" else "limit")
     assert report.finding.probable_root_cause is None
@@ -365,9 +434,11 @@ def test_two_non_live_sources_cannot_establish_current_failure(monkeypatch):
 def test_wrong_or_overlapping_references_fail_validation():
     review = assessment(logs, metric)
     obj = review.model_dump()
-    obj["candidates"][0]["contradicting"] = [metric]
+    obj["primary"]["contradicting"] = [metric]
     with pytest.raises(ValueError):
-        Review.model_validate(obj)
+        agent.check_review(
+            Verdict.model_validate(obj), propose(logs, metric).finding, [], "P1"
+        )
 
 
 def test_trigger_score_requires_correct_citation_and_numbers():

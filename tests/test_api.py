@@ -10,7 +10,7 @@ from pagerzero.analysis import AnalysisQuery
 from pagerzero.api import app
 from pagerzero.dataset import investigate_submission
 from pagerzero.inference import Budget
-from pagerzero.models import Decision, Finding, Hypothesis, Incident, Review
+from pagerzero.models import Decision, Finding, Hypothesis, Incident, Support, Verdict
 from pagerzero.providers import PROVIDERS
 from pagerzero.sandbox import samples
 from pagerzero.telemetry import Source
@@ -142,6 +142,8 @@ def test_dynamic_planner(monkeypatch, forged):
         remaining,
         available,
         coverage,
+        proposal_id,
+        hypotheses,
     ):
         assert set(available) == {
             Source.logs,
@@ -149,20 +151,19 @@ def test_dynamic_planner(monkeypatch, forged):
             Source.deployments,
             Source.history,
         }
-        return Review(
+        return Verdict(
+            proposal_id=proposal_id,
             symptom="Disk full",
             verdict="accept",
             feedback="Confirmed",
             recommended=[],
-            candidates=[
-                Hypothesis(
-                    id="A",
-                    claim="Disk full",
-                    status="supported",
-                    supporting=finding.references,
-                    contradicting=[],
-                    questions=[],
-                ),
+            primary=Support(
+                status="supported",
+                supporting=finding.references,
+                contradicting=[],
+                questions=[],
+            ),
+            alternatives=[
                 Hypothesis(
                     id="B",
                     claim="Quota",

@@ -23,6 +23,7 @@ class Budget:
     max_tokens: int = config.TOKEN_BUDGET
     calls: int = 0
     tokens: int = 0
+    responses: int = 0
     usage_complete: bool = True
     usage_missing: bool = False
     prompt_tokens: int = 0
@@ -41,6 +42,7 @@ class Budget:
 
     def record(self, usage: CompletionUsage | None) -> None:
         """Count successful responses before parsing, including failed JSON attempts."""
+        self.responses += 1
         prompt = getattr(usage, "prompt_tokens", None)
         output = getattr(usage, "completion_tokens", None)
         total = getattr(usage, "total_tokens", None)

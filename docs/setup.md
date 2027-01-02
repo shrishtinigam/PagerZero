@@ -50,12 +50,25 @@ A saved report can have a null diagnosis. Check `stop` for `missing_credentials`
 
 ## Investigation flow
 
-- **Session** — Online planning starts with [citable preview evidence](architecture.md#session-contract). Inspect `preview_refs`, `preview_coverage`, `workspace` and `investigator_hypotheses` on the report. Offline exploration skips model previews.
+- **Session** — Online planning starts with [citable preview evidence](architecture.md#session-contract). Inspect `preview_status`, `preview_refs`, `preview_coverage`, `workspace` and `investigator_hypotheses` on the report. Offline exploration skips model previews.
 - **Plan** — Select a source based on evidence gaps. Skip searches already covered by a broader substring query.
 - **Collect** — Store evidence by reference and record the query purpose in `calls[].rationale`.
 - **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator groups identical attachments by the SHA-256 checksum of their original bytes.
 - **Replan** — Pass review feedback and candidate updates back to the planner. Return a null cause if the investigation stalls or evidence remains insufficient.
 - **Inspect** — Read `reviews` for proposals, competing hypotheses, verdicts and follow-up recommendations. Existing reports can omit the new fields.
+
+### Preview status
+
+| `preview_status` | Meaning |
+|---|---|
+| `not_requested` | No planner request started, including offline runs and zero budgets. |
+| `unconfirmed` | A request was attempted without a completion. Delivery is unknown. |
+| `invalid_response` | A completion arrived but no valid planner decision was parsed. |
+| `registered` | The first valid planner decision registered the preview, even if a later step failed. |
+
+Older reports can omit this field. Registration records the availability of evidence to the planner. It cannot prove that the model used every observation.
+
+### Execution limits
 
 | Default budget | Scope |
 |---|---|

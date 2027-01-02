@@ -134,6 +134,20 @@ def test_provider(provider, case, stop, monkeypatch):
         schema = fmt["json_schema"]["schema"]
         assert "anyOf" in schema["properties"]["finding"]
         assert set(schema["required"]) == set(schema["properties"])
+    if case in ("rate", "bad_key", "rejected_json"):
+        assert report.preview_status == "unconfirmed"
+    elif stop == "invalid_response":
+        assert report.preview_status == "invalid_response"
+    else:
+        assert report.preview_status == "registered"
+    if report.preview_status != "registered":
+        assert (
+            not report.evidence
+            and not report.preview_refs
+            and not report.preview_coverage
+        )
+    else:
+        assert report.preview_refs
     assert report.mode == provider and report.stop == stop
     assert report.finding.probable_root_cause is None
     assert "private error" not in report.model_dump_json()

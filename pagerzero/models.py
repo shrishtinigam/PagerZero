@@ -86,16 +86,36 @@ class Call(BaseModel):
     rationale: str = ""
 
 
-class Hypothesis(BaseModel):
-    """One version of a candidate explanation, identified across reviews by ID."""
+class Support(BaseModel):
+    """Assess evidence without giving the reviewer an editable primary claim."""
 
     model_config = ConfigDict(extra="forbid")
-    id: Text
-    claim: Text
     status: Literal["proposed", "supported", "weakened", "rejected"]
     supporting: list[str]
     contradicting: list[str]
     questions: list[Text]
+
+
+class Hypothesis(Support):
+    """One version of a candidate explanation, identified across reviews by ID."""
+
+    id: Text
+    claim: Text
+
+
+class Verdict(BaseModel):
+    """Provider response about a single application-issued proposal ID."""
+
+    model_config = ConfigDict(extra="forbid")
+    proposal_id: Text
+    primary: Support
+    alternatives: list[Hypothesis] = Field(
+        min_length=config.MIN_HYPOTHESES - 1, max_length=config.MAX_HYPOTHESES - 1
+    )
+    symptom: Text
+    verdict: Literal["accept", "investigate", "inconclusive"]
+    feedback: Text
+    recommended: list[Source]
 
 
 class Review(BaseModel):
@@ -129,6 +149,7 @@ class Assessment(Review):
 
     proposal: Finding
     after_calls: int
+    proposal_id: str | None = None
 
 
 class ArtifactOrigin(BaseModel):
@@ -171,6 +192,9 @@ class Report(BaseModel):
     truncated_completions: int = 0
     termination_reason: str = ""
     artifacts: dict[str, ArtifactOrigin] = Field(default_factory=dict)
+    preview_status: (
+        Literal["not_requested", "unconfirmed", "invalid_response", "registered"] | None
+    ) = None
     preview_refs: list[str] = Field(default_factory=list)
     preview_coverage: dict[str, dict] = Field(default_factory=dict)
     workspace: dict[str, Note] = Field(default_factory=dict)
