@@ -8,7 +8,7 @@ PagerZero is an open-source AI engineering project exploring automated root caus
 
 ## Architecture
 
-[Current implementation](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Future work](docs/future-work.md)
+[Investigation workflow](pagerzero/agent.py) · [Evidence verification](pagerzero/verification.py)
 
 <img width="1554" height="1204" alt="image" src="https://github.com/user-attachments/assets/e7541ca9-4d66-4a6a-917a-fe2bd949f4be" />
 
@@ -52,4 +52,4 @@ Supply `telemetry` or `artifacts`. To try a bundled case from the repository, ru
 
 [Fixture JSON](fixtures/synthetic/) | [Offline RCAEval data check](docs/telemetry.md) | [Telemetry tools](docs/telemetry.md#analysis-tools)
 
-[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion) | [Incident files and previews](docs/artifacts.md) | [Token limits](pagerzero/config.json) | [Other limits](pagerzero/config.py) | [Future ideas](docs/future-work.md)
+[Submit JSON, JSONL or CSV telemetry](docs/telemetry.md#ingestion) | [Incident files and previews](docs/artifacts.md) | [Token limits](pagerzero/config.json) | [Other limits](pagerzero/config.py)

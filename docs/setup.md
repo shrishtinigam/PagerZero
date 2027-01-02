@@ -56,7 +56,7 @@ The repair request includes only schema guidance and safe validation categories.
 
 ## Investigation flow
 
-- **Session** — Online planning starts with [citable preview evidence](architecture.md#session-contract). Inspect `preview_status`, `preview_refs`, `preview_coverage`, `workspace` and `investigator_hypotheses` on the report. Offline exploration skips model previews.
+- **Session** — Online planning starts with citable preview evidence. Inspect `preview_status`, `preview_refs`, `preview_coverage`, `workspace` and `investigator_hypotheses` on the report. Offline exploration skips model previews.
 - **Plan** — Select a source based on evidence gaps. Skip searches already covered by a broader substring query.
 - **Collect** — Store evidence by reference and record the query purpose in `calls[].rationale`.
 - **Evaluate** — Challenge a proposed cause against alternatives, contradictions and open questions. Check cited references independently. By default, a diagnosis needs citations from two sources, including at least one log, metric, trace or attachment. The validator groups identical attachments by the SHA-256 checksum of their original bytes.

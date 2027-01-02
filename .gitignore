@@ -226,5 +226,10 @@ __marimo__/
 !.env.example
 *.sqlite3*
 
+# Local design drafts and working notes
+/docs/architecture.md
+/docs/roadmap.md
+/docs/future-work.md
+
 # Local benchmark datasets and outputs
 /data/

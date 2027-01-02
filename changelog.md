@@ -2,18 +2,13 @@
 
 ## 2027-01-02 - [Investigation sessions (#7)](https://github.com/shrishtinigam/PagerZero/pull/7)
 
-- [FIX] The verifier makes one decision per proposal. Conflicting evidence, unexplained abstentions and inconsistent follow-up requests trigger a bounded clarification.
-- [FIX] Inconclusive reports no longer present verifier feedback as remediation.
-- [BREAKING] `POST /incidents` requires telemetry or attachments. Service-only requests now return 422. Send fixture JSON explicitly from the client.
-- [FIX] Planner instructions now match the permitted arguments for each tool.
-- [FIX] Preserve additional verified citations in the final report and retain the original proposal in review history.
-- [NEW] Reports include sanitized inference errors and retry outcomes. Repair requests identify the affected schema fields when available.
-- [NEW] Investigations keep named Markdown or JSON notes, optional hypothesis revisions and in-memory LangGraph checkpoints under one report ID.
-- [NEW] Online investigations can cite complete preview rows and file pages directly. Reports show preview references and coverage.
-- [UPDATE] Saved reports can include full small files and investigator notes after temporary inputs are deleted. Older reports remain readable.
-- [FIX] Bind each verdict to the original diagnosis and pass unresolved questions, contradictions and alternatives to the verifier.
-- [FIX] Block repeat reviews after duplicate or empty reads. Report preview status and exclude unconfirmed evidence after failed or blocked requests.
-- [FIX] The synthetic trigger scorer accepts raw citations to the same labeled record as a formatted tool result.
+- [BREAKING] `POST /incidents` requires `telemetry` or `artifacts`. Service-only requests return 422. Submit sample JSON explicitly. Production images no longer bundle fixtures.
+- [NEW] Each investigation keeps notes, hypothesis revisions and in-memory checkpoints under one report ID.
+- [NEW] The investigator can cite complete preview rows and pages directly. Reports show coverage, citations, sanitized inference errors and retry outcomes.
+- [UPDATE] SQLite reports may retain complete small inputs and notes after temporary files are deleted. Older reports remain readable.
+- [FIX] Bind reviews to the proposed cause, retain additional verified citations and block repeat reviews without new evidence.
+- [FIX] Clarify inconsistent verdicts within the retry budget. Keep verifier feedback out of remediation.
+- [FIX] Match planner instructions to tool arguments and recognize raw citations to the same labeled row in evaluation.
 
 ## 2027-01-01 - [Investigation data layer (#6)](https://github.com/shrishtinigam/PagerZero/pull/6)
 

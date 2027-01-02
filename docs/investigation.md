@@ -1,8 +1,40 @@
 # Investigation benchmark
 
-[Latest paired Groq results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
+[Latest paired Groq results](#pr-7-paired-groq-evaluation) · [PR #6 results](#groq-rerun-with-provider-reported-usage-2027-01-01) · [Earlier paired run](#paired-groq-run-2027-01-01)
 
 The trigger scorer now recognizes both formatted tool citations and raw pages from the same labeled row. A matching reference alone does not verify every claim in a diagnosis.
+
+## PR 7 paired Groq evaluation
+
+On 2027-01-02, PR #7 at `1d201d2` scored 14/18 compared with 12/18 in the saved PR #6 run. We alternated reasoning settings and ran each of the nine unchanged synthetic cases once per setting. Both runs used Groq `qwen/qwen3.8-27b`, a 24,000-token soft budget and 700 output tokens per call. Rescoring PR #6 with the updated citation rules preserved every result.
+
+| Run | Trigger or abstention | Diagnoses | Correct abstentions | Attempts | Tools | Mean time | Reported tokens | Estimated USD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| #6 none | 6/9 | 4/6 | 2/3 | 60 | 36 | 6.23 s | 68,228 | 0.0792 |
+| #7 none | 7/9 | 5/6 | 2/3 | 21 | 1 | 4.82 s | 38,343 | 0.0523 |
+| #6 low | 6/9 | 4/6 | 2/3 | 69 | 37 | 13.31 s | 107,156 | 0.1681 |
+| #7 low | 7/9 | 5/6 | 2/3 | 27 | 2 | 6.62 s | 54,881* | 0.0851* |
+
+\* Proxy low had incomplete usage. Estimates apply the same $0.80 input and $4 output per million rates as PR #6 to returned usage only.
+
+| Case | #6 none | #7 none | #6 low | #7 low |
+|---|---|---|---|---|
+| checkout | Diagnosis | Diagnosis | Diagnosis | Diagnosis |
+| worker | Diagnosis | Diagnosis | Diagnosis | Diagnosis |
+| auth | Diagnosis | Diagnosis | Diagnosis | Diagnosis |
+| gateway | insufficient_evidence | invalid_review | Diagnosis | Diagnosis |
+| catalog | Diagnosis | Diagnosis | stalled | Diagnosis |
+| proxy | invalid_response | Diagnosis | stalled | invalid_review |
+| export | llm_calls | invalid_review | Unsupported diagnosis | Unsupported diagnosis |
+| search | Correct abstention | Correct abstention | Correct abstention | Correct abstention |
+| unknown | Correct abstention | Correct abstention | Correct abstention | Correct abstention |
+
+### Review notes
+
+- Every PR #7 preview included all 12 records. The reduced tool count does not measure retrieval quality on large inputs.
+- Gateway none and proxy low failed verifier evidence checks. The logs do not distinguish conflicting citations from unknown references. Export none failed candidate ID validation. Five other validation issues recovered on retry.
+- Export low assumed a separate full mount after rereading the same logs. Its first review correctly flagged the missing mount mapping. Both auth diagnoses identify rotation but make an unsupported claim about current JWKS state.
+- This is one paired pass. A trigger match can include other factual errors. Historical runs cannot isolate the effect of the new verifier.
 
 ## Verifier follow-up · 2027-01-02
 
